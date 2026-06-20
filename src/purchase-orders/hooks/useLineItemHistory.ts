@@ -1,13 +1,6 @@
 import { useReducer } from 'react';
 import type { LineItem } from '@/types';
-
-// Defined here to avoid circular dependency; re-exported from useEditableRows in Task 2
-export interface EditableRow {
-  description: string;
-  quantity: string;
-  unitPrice: string;
-  unit: string;
-}
+import type { EditableRow } from './useEditableRows';
 
 export type LineItemOp =
   | { type: 'add';    lineItem: LineItem }
