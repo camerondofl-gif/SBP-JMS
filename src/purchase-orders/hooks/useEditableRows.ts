@@ -38,41 +38,27 @@ export function useEditableRows(lineItems: LineItem[]) {
   const [newRow, setNewRow] = useState<EditableRow>(EMPTY_ROW);
   const [savingIds, setSavingIds] = useState<Set<number | 'new'>>(new Set());
 
-  // Sync all non-saving rows from server whenever lineItems changes.
-  // Rows currently in savingIds keep their in-progress values to avoid
-  // overwriting an edit that is mid-flight.
+  // Derive a stable string key from lineItems *content* so the effect only fires
+  // when items actually change — not just when the caller passes a new array ref.
+  // String primitives compare by value, so React's dep check is reference-free.
+  const lineItemsKey = lineItems
+    .map(li => `${li.id}:${li.description}:${li.quantity}:${li.unitPrice}:${li.unit ?? ''}`)
+    .join('|');
+
   useEffect(() => {
     setRowValues(prev => {
       const next: Record<number, EditableRow> = {};
-      let changed = Object.keys(prev).length !== lineItems.length;
-
       for (const li of lineItems) {
-        const newRow = savingIds.has(li.id)
+        next[li.id] = savingIds.has(li.id)
           ? (prev[li.id] ?? lineItemToRow(li))
           : lineItemToRow(li);
-        next[li.id] = newRow;
-
-        if (!changed) {
-          const existing = prev[li.id];
-          if (
-            !existing ||
-            existing.description !== newRow.description ||
-            existing.quantity !== newRow.quantity ||
-            existing.unitPrice !== newRow.unitPrice ||
-            existing.unit !== newRow.unit
-          ) {
-            changed = true;
-          }
-        }
       }
-
-      // Return prev unchanged if content is the same — React bails out, prevents
-      // infinite loop when lineItems is a new array reference with identical content
-      return changed ? next : prev;
+      return next;
     });
-    // savingIds deliberately omitted — we only want to re-sync on server data changes
+    // lineItemsKey (not lineItems) is the dep — avoids infinite loops on unstable refs.
+    // savingIds deliberately omitted — rows in-flight keep their in-progress values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineItems]);
+  }, [lineItemsKey]);
 
   const setRowField = (id: number, field: keyof EditableRow, value: string) => {
     setRowValues(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));

@@ -1,6 +1,12 @@
 import { useReducer } from 'react';
 import type { LineItem } from '@/types';
-import type { EditableRow } from './useEditableRows';
+
+export interface EditableRow {
+  description: string;
+  quantity: string;
+  unitPrice: string;
+  unit: string;
+}
 
 export type LineItemOp =
   | { type: 'add';    lineItem: LineItem }

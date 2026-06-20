@@ -1,1 +1,1 @@
-import "@testing-library/jest-dom";
+// Testing library setup (jest-dom not currently in deps)
