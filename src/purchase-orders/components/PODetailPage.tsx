@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { jobsApi } from '@/jobs/api';
 import { usePurchaseOrderDetail } from '../hooks/usePurchaseOrders';
@@ -63,6 +63,20 @@ export function PODetailPage() {
   const clearRowError = (id: number | 'new') =>
     setRowErrors(prev => { const n = { ...prev }; delete n[String(id)]; return n; });
 
+  // Stable ref wrappers for functions that change identity but are semantically stable
+  const markSavingRef = useRef(markSaving);
+  markSavingRef.current = markSaving;
+  const unmarkSavingRef = useRef(unmarkSaving);
+  unmarkSavingRef.current = unmarkSaving;
+  const clearRowErrorRef = useRef(clearRowError);
+  clearRowErrorRef.current = clearRowError;
+  const pushRef = useRef(push);
+  pushRef.current = push;
+  const refetchRef = useRef(refetch);
+  refetchRef.current = refetch;
+  const resetNewRowRef = useRef(resetNewRow);
+  resetNewRowRef.current = resetNewRow;
+
   // Undo / redo state
   const [historyProcessing, setHistoryProcessing] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -70,6 +84,7 @@ export function PODetailPage() {
   // Received qtys (separate section, unchanged)
   const [receivedQtys, setReceivedQtys] = useState<Record<number, string>>({});
   const [savingReceipt, setSavingReceipt] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
 
   // PO header edit modal
   const [showEditModal, setShowEditModal] = useState(false);
@@ -118,8 +133,8 @@ export function PODetailPage() {
     if (!li || !row) return;
 
     const before = lineItemToRow(li);
-    clearRowError(id);
-    markSaving(id);
+    clearRowErrorRef.current(id);
+    markSavingRef.current(id);
     try {
       await lineItemsApi.update(id, {
         purchaseOrderId: li.purchaseOrderId,
@@ -130,21 +145,20 @@ export function PODetailPage() {
         costCodeId: li.costCodeId,
         receivedQuantity: li.receivedQuantity,
       });
-      push({ type: 'edit', id, before, after: row });
-      await refetch();
+      pushRef.current({ type: 'edit', id, before, after: row });
+      await refetchRef.current();
     } catch (e) {
       setRowError(id, String(e));
     } finally {
-      unmarkSaving(id);
+      unmarkSavingRef.current(id);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineItems, rowValues, isDirty]);
 
   // --- Save new row ---
   const handleSaveNewRow = useCallback(async () => {
     if (!newRow.description.trim()) return;
-    clearRowError('new');
-    markSaving('new');
+    clearRowErrorRef.current('new');
+    markSavingRef.current('new');
     try {
       const created = await lineItemsApi.create({
         purchaseOrderId: poIdNum,
@@ -155,17 +169,16 @@ export function PODetailPage() {
         costCodeId: null,
         receivedQuantity: 0,
       });
-      push({ type: 'add', lineItem: created });
-      resetNewRow();
-      await refetch();
+      pushRef.current({ type: 'add', lineItem: created });
+      resetNewRowRef.current();
+      await refetchRef.current();
       // After refetch, focus blank row description
       requestAnimationFrame(() => newRowDescRef.current?.focus());
     } catch (e) {
       setRowError('new', String(e));
     } finally {
-      unmarkSaving('new');
+      unmarkSavingRef.current('new');
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newRow, poIdNum]);
 
   // --- Delete a line item ---
@@ -350,6 +363,7 @@ export function PODetailPage() {
   // --- Received qty handlers (separate section) ---
   const handleSaveReceipt = async () => {
     setSavingReceipt(true);
+    setReceiptError(null);
     try {
       await Promise.all(
         lineItems.map(li =>
@@ -365,6 +379,8 @@ export function PODetailPage() {
         )
       );
       await refetch();
+    } catch (e) {
+      setReceiptError(String(e));
     } finally {
       setSavingReceipt(false);
     }
@@ -532,9 +548,8 @@ export function PODetailPage() {
                 const isSaving = savingIds.has(li.id);
                 const rowErr = rowErrors[String(li.id)];
                 return (
-                  <>
+                  <React.Fragment key={li.id}>
                     <tr
-                      key={li.id}
                       style={{ opacity: isSaving ? 0.6 : 1 }}
                     >
                       <td>
@@ -608,13 +623,13 @@ export function PODetailPage() {
                       </td>
                     </tr>
                     {rowErr && (
-                      <tr key={`${li.id}-err`}>
+                      <tr>
                         <td colSpan={6} style={{ padding: '2px 8px', color: '#ef4444', fontSize: 12 }}>
                           {rowErr}
                         </td>
                       </tr>
                     )}
-                  </>
+                  </React.Fragment>
                 );
               })}
 
@@ -624,7 +639,7 @@ export function PODetailPage() {
                 const isNewSaving = savingIds.has('new');
                 const newRowErr = rowErrors['new'];
                 return (
-                  <>
+                  <React.Fragment>
                     <tr style={{ opacity: isNewSaving ? 0.6 : 1 }}>
                       <td>
                         <input
@@ -696,7 +711,7 @@ export function PODetailPage() {
                         </td>
                       </tr>
                     )}
-                  </>
+                  </React.Fragment>
                 );
               })()}
             </tbody>
@@ -728,6 +743,9 @@ export function PODetailPage() {
               >
                 {savingReceipt ? 'Saving…' : 'Save Receipt'}
               </button>
+              {receiptError && (
+                <span style={{ fontSize: 12, color: '#ef4444' }}>{receiptError}</span>
+              )}
             </div>
             <table>
               <thead>
