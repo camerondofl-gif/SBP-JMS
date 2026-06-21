@@ -4,9 +4,8 @@ export interface Supplier {
   contactName: string | null;
   phone: string | null;
   email: string | null;
-  address: string | null;
   abn: string | null;
-  tradeIds: number[];
+  trades: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -2,18 +2,20 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { jobsApi } from '@/jobs/api';
 import { usePurchaseOrderDetail } from '../hooks/usePurchaseOrders';
-import { purchaseOrdersApi, lineItemsApi } from '../api';
+import { purchaseOrdersApi, lineItemsApi, receiptsApi } from '../api';
 import { useSuppliers } from '@/suppliers/hooks/useSuppliers';
 import { useEditableRows, lineItemToRow } from '../hooks/useEditableRows';
 import { useLineItemHistory } from '../hooks/useLineItemHistory';
 import { JobContextBanner } from '@/shared/components/JobContextBanner';
 import { StatusBadge } from '@/shared/components/StatusBadge';
+import { StatusPillDropdown } from '@/shared/components/StatusPillDropdown';
 import { formatCurrency } from '@/shared/components/CurrencyCell';
 import { Modal } from '@/shared/components/Modal';
 import { POForm } from './POForm';
-import type { Job, NewPurchaseOrder } from '@/types';
+import { costCodesApi } from '@/budgets/api';
+import type { Job, NewPurchaseOrder, CostCode, POStatus, Receipt } from '@/types';
 
-const COLS = 4; // description, qty, unit, unitPrice
+const COLS = 4; // description, qty, unit, unitPrice (cost code select has native tab behaviour)
 
 function TrashIcon() {
   return (
@@ -41,6 +43,7 @@ export function PODetailPage() {
   const poIdNum = parseInt(poId!, 10);
 
   const [job, setJob] = useState<Job | null>(null);
+  const [costCodes, setCostCodes] = useState<CostCode[]>([]);
   const { po, lineItems, loading, error, refetch } =
     usePurchaseOrderDetail(poIdNum);
   const { suppliers } = useSuppliers();
@@ -83,8 +86,17 @@ export function PODetailPage() {
 
   // Received qtys (separate section, unchanged)
   const [receivedQtys, setReceivedQtys] = useState<Record<number, string>>({});
+  const [invoiceRef, setInvoiceRef] = useState<string>('');
   const [savingReceipt, setSavingReceipt] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
+
+  // Previous claims (receipts ledger)
+  const [claimRecords, setClaimRecords] = useState<Receipt[]>([]);
+  const [editingClaimId, setEditingClaimId] = useState<number | null>(null);
+  const [editingClaimValues, setEditingClaimValues] = useState({ invoiceReference: '', date: '', totalExTax: '' });
+  const [savingClaim, setSavingClaim] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [confirmDeleteClaimId, setConfirmDeleteClaimId] = useState<number | null>(null);
 
   // PO header edit modal
   const [showEditModal, setShowEditModal] = useState(false);
@@ -98,11 +110,15 @@ export function PODetailPage() {
 
   // 2D ref array: inputRefs[rowIndex][colIndex]
   // rowIndex 0..n-1 = saved items, rowIndex n = blank new row
-  const inputRefs = useRef<(HTMLInputElement | null)[][]>([]);
-  const newRowDescRef = useRef<HTMLInputElement | null>(null);
+  const inputRefs = useRef<(HTMLInputElement | HTMLTextAreaElement | null)[][]>([]);
+  const newRowDescRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  // One select ref per row (cost code column) — used so blur handler knows focus is still in the row
+  const selectRefs = useRef<(HTMLSelectElement | null)[]>([]);
+  const newRowSelectRef = useRef<HTMLSelectElement | null>(null);
 
   useEffect(() => {
     jobsApi.get(jobId).then(setJob).catch(() => {});
+    costCodesApi.listByJob(jobId).then(setCostCodes).catch(() => {});
   }, [jobId]);
 
   useEffect(() => {
@@ -110,6 +126,14 @@ export function PODetailPage() {
     lineItems.forEach(li => { map[li.id] = String(li.receivedQuantity); });
     setReceivedQtys(map);
   }, [lineItems]);
+
+  useEffect(() => {
+    setInvoiceRef(po?.supplierInvoiceRef ?? '');
+  }, [po?.supplierInvoiceRef]);
+
+  useEffect(() => {
+    receiptsApi.listByPO(poIdNum).then(setClaimRecords).catch(() => {});
+  }, [poIdNum]);
 
   const supplierName = (supplierId: number | null) => {
     if (!supplierId) return '—';
@@ -142,7 +166,7 @@ export function PODetailPage() {
         quantity: parseFloat(row.quantity) || 0,
         unitPrice: parseFloat(row.unitPrice) || 0,
         unit: row.unit || null,
-        costCodeId: li.costCodeId,
+        costCodeId: row.costCodeId ? parseInt(row.costCodeId) : null,
         receivedQuantity: li.receivedQuantity,
       });
       pushRef.current({ type: 'edit', id, before, after: row });
@@ -166,7 +190,7 @@ export function PODetailPage() {
         quantity: parseFloat(newRow.quantity) || 0,
         unitPrice: parseFloat(newRow.unitPrice) || 0,
         unit: newRow.unit || null,
-        costCodeId: null,
+        costCodeId: newRow.costCodeId ? parseInt(newRow.costCodeId) : null,
         receivedQuantity: 0,
       });
       pushRef.current({ type: 'add', lineItem: created });
@@ -303,9 +327,14 @@ export function PODetailPage() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const autoResize = (el: HTMLTextAreaElement) => {
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
+  };
+
   // --- Per-cell keyboard handler ---
   const handleCellKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement>,
+    e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
     rowIndex: number,
     colIndex: number,
     id: number | 'new',
@@ -341,7 +370,8 @@ export function PODetailPage() {
     setTimeout(() => {
       const focused = document.activeElement;
       const rowInputs = inputRefs.current[rowIndex] ?? [];
-      const stillInRow = rowInputs.some(input => input === focused);
+      const rowSelect = selectRefs.current[rowIndex];
+      const stillInRow = rowInputs.some(input => input === focused) || focused === rowSelect;
       if (!stillInRow && isDirty(id)) {
         void handleSaveRow(id);
       }
@@ -353,36 +383,106 @@ export function PODetailPage() {
       const focused = document.activeElement;
       const rowInputs = inputRefs.current[rowIndex] ?? [];
       const isNewRowDesc = focused === newRowDescRef.current;
-      const stillInRow = rowInputs.some(input => input === focused) || isNewRowDesc;
+      const isNewRowSelect = focused === newRowSelectRef.current;
+      const stillInRow = rowInputs.some(input => input === focused) || isNewRowDesc || isNewRowSelect;
       if (!stillInRow && newRow.description.trim()) {
         void handleSaveNewRow();
       }
     }, 0);
   };
 
+  // --- Claim records (receipts ledger) ---
+  const refreshClaims = () =>
+    receiptsApi.listByPO(poIdNum).then(setClaimRecords).catch(() => {});
+
   // --- Received qty handlers (separate section) ---
   const handleSaveReceipt = async () => {
+    if (!po) return;
     setSavingReceipt(true);
     setReceiptError(null);
     try {
-      await Promise.all(
-        lineItems.map(li =>
-          lineItemsApi.update(li.id, {
-            purchaseOrderId: li.purchaseOrderId,
-            description: li.description,
-            quantity: li.quantity,
-            unitPrice: li.unitPrice,
-            unit: li.unit,
-            costCodeId: li.costCodeId,
-            receivedQuantity: parseFloat(receivedQtys[li.id] ?? '0') || 0,
-          })
-        )
-      );
-      await refetch();
+      // Per-line deltas: how much more (or less) is being claimed in this receipt event.
+      // The backend records these in receipt_line_items and increments each line item's
+      // received_quantity, so deleting the receipt later reverses the quantities cleanly.
+      const lines = lineItems
+        .map(li => ({
+          lineItemId: li.id,
+          quantity: (parseFloat(receivedQtys[li.id] ?? '0') || 0) - li.receivedQuantity,
+        }))
+        .filter(l => l.quantity !== 0);
+
+      // Persist the supplier invoice ref on the PO regardless.
+      await purchaseOrdersApi.update(po.id, {
+        jobId: po.jobId,
+        supplierId: po.supplierId,
+        status: po.status,
+        issuedDate: po.issuedDate,
+        notes: po.notes,
+        supplierInvoiceRef: invoiceRef.trim() || null,
+      });
+
+      if (lines.length === 0) {
+        setReceiptError('No new quantities to claim — adjust Received Qty before saving.');
+        return;
+      }
+
+      await receiptsApi.create({
+        purchaseOrderId: po.id,
+        invoiceReference: invoiceRef.trim() || null,
+        date: new Date().toISOString().slice(0, 10),
+        lines,
+      });
+      await Promise.all([refetch(), refreshClaims()]);
     } catch (e) {
       setReceiptError(String(e));
     } finally {
       setSavingReceipt(false);
+    }
+  };
+
+  const startEditClaim = (r: Receipt) => {
+    setEditingClaimValues({
+      invoiceReference: r.invoiceReference ?? '',
+      date: r.date,
+      totalExTax: String(r.totalExTax),
+    });
+    setEditingClaimId(r.id);
+    setClaimError(null);
+  };
+
+  const cancelEditClaim = () => {
+    setEditingClaimId(null);
+    setClaimError(null);
+  };
+
+  const handleSaveClaim = async () => {
+    if (!po || editingClaimId === null) return;
+    setSavingClaim(true);
+    setClaimError(null);
+    try {
+      await receiptsApi.update(
+        editingClaimId,
+        editingClaimValues.invoiceReference.trim() || null,
+        editingClaimValues.date,
+      );
+      await refreshClaims();
+      setEditingClaimId(null);
+    } catch (e) {
+      setClaimError(String(e));
+    } finally {
+      setSavingClaim(false);
+    }
+  };
+
+  const handleDeleteClaim = async (id: number) => {
+    try {
+      await receiptsApi.delete(id);
+      setConfirmDeleteClaimId(null);
+      // refetch reloads line items (received_quantity reversed by the backend), so the
+      // receipt table's per-row + footer "Previous Claim" figures reconcile.
+      await Promise.all([refetch(), refreshClaims()]);
+    } catch (e) {
+      setClaimError(String(e));
     }
   };
 
@@ -410,11 +510,11 @@ export function PODetailPage() {
     try {
       await purchaseOrdersApi.update(po.id, {
         jobId: po.jobId,
-        poNumber: po.poNumber,
         supplierId: po.supplierId,
         status: 'cancelled',
         issuedDate: po.issuedDate,
         notes: po.notes,
+        supplierInvoiceRef: po.supplierInvoiceRef,
       });
       setConfirmCancel(false);
       await refetch();
@@ -425,6 +525,32 @@ export function PODetailPage() {
     }
   };
 
+  // --- Status change ---
+  const [statusChanging, setStatusChanging] = useState(false);
+
+  const handleStatusChange = async (newStatus: POStatus) => {
+    if (!po) return;
+    setStatusChanging(true);
+    try {
+      await purchaseOrdersApi.update(po.id, {
+        jobId: po.jobId,
+        supplierId: po.supplierId,
+        status: newStatus,
+        issuedDate: po.issuedDate,
+        notes: po.notes,
+        supplierInvoiceRef: po.supplierInvoiceRef,
+      });
+      await refetch();
+    } catch {
+      // status pill will just not change — no dedicated error UI needed here
+    } finally {
+      setStatusChanging(false);
+    }
+  };
+
+  const statusOptions: POStatus[] = (['draft', 'issued', 'partially_received', 'received'] as POStatus[])
+    .filter(s => s !== po?.status);
+
   if (loading) return <div className="loading">Loading purchase order…</div>;
   if (error) return <div className="error-msg" style={{ margin: 24 }}>{error}</div>;
   if (!po) return <div className="error-msg" style={{ margin: 24 }}>Purchase order not found.</div>;
@@ -434,7 +560,7 @@ export function PODetailPage() {
 
   // Build ref setter for a given [rowIndex][colIndex]
   const setInputRef = (rowIndex: number, colIndex: number) =>
-    (el: HTMLInputElement | null) => {
+    (el: HTMLInputElement | HTMLTextAreaElement | null) => {
       if (!inputRefs.current[rowIndex]) inputRefs.current[rowIndex] = [];
       inputRefs.current[rowIndex][colIndex] = el;
     };
@@ -487,7 +613,11 @@ export function PODetailPage() {
           <div className="po-header-grid">
             <div className="po-header-field">
               <label>Status</label>
-              <p><StatusBadge status={po.status} /></p>
+              <p>
+                {canEdit
+                  ? <StatusPillDropdown status={po.status} options={statusOptions} onChange={handleStatusChange} disabled={statusChanging} />
+                  : <StatusBadge status={po.status} />}
+              </p>
             </div>
             <div className="po-header-field">
               <label>Supplier</label>
@@ -535,6 +665,7 @@ export function PODetailPage() {
             <thead>
               <tr>
                 <th>Description</th>
+                <th style={{ width: 160 }}>Cost Code</th>
                 <th style={{ textAlign: 'right', width: 80 }}>Qty</th>
                 <th style={{ width: 70 }}>Unit</th>
                 <th style={{ textAlign: 'right', width: 120 }}>Unit Price</th>
@@ -553,16 +684,32 @@ export function PODetailPage() {
                       style={{ opacity: isSaving ? 0.6 : 1 }}
                     >
                       <td>
-                        <input
+                        <textarea
                           ref={setInputRef(rowIndex, 0)}
-                          type="text"
+                          rows={1}
                           value={row.description}
-                          onChange={e => setRowField(li.id, 'description', e.target.value)}
+                          onChange={e => { setRowField(li.id, 'description', e.target.value); autoResize(e.target); }}
                           onKeyDown={e => handleCellKeyDown(e, rowIndex, 0, li.id)}
                           onBlur={() => handleRowBlur(rowIndex, li.id)}
+                          onInput={e => autoResize(e.currentTarget)}
                           disabled={isSaving || !canEdit}
                           placeholder="Description"
                         />
+                      </td>
+                      <td>
+                        <select
+                          ref={el => { selectRefs.current[rowIndex] = el; }}
+                          value={row.costCodeId}
+                          onChange={e => setRowField(li.id, 'costCodeId', e.target.value)}
+                          onBlur={() => handleRowBlur(rowIndex, li.id)}
+                          disabled={isSaving || !canEdit}
+                          style={{ width: '100%' }}
+                        >
+                          <option value="">— none —</option>
+                          {costCodes.map(cc => (
+                            <option key={cc.id} value={String(cc.id)}>{cc.code} — {cc.name}</option>
+                          ))}
+                        </select>
                       </td>
                       <td>
                         <input
@@ -624,7 +771,7 @@ export function PODetailPage() {
                     </tr>
                     {rowErr && (
                       <tr>
-                        <td colSpan={6} style={{ padding: '2px 8px', color: '#ef4444', fontSize: 12 }}>
+                        <td colSpan={7} style={{ padding: '2px 8px', color: '#ef4444', fontSize: 12 }}>
                           {rowErr}
                         </td>
                       </tr>
@@ -642,19 +789,35 @@ export function PODetailPage() {
                   <React.Fragment>
                     <tr style={{ opacity: isNewSaving ? 0.6 : 1 }}>
                       <td>
-                        <input
+                        <textarea
                           ref={el => {
                             newRowDescRef.current = el;
                             setInputRef(newRowIndex, 0)(el);
                           }}
-                          type="text"
+                          rows={1}
                           value={newRow.description}
-                          onChange={e => setNewRowField('description', e.target.value)}
+                          onChange={e => { setNewRowField('description', e.target.value); autoResize(e.target); }}
                           onKeyDown={e => handleCellKeyDown(e, newRowIndex, 0, 'new')}
                           onBlur={() => handleNewRowBlur(newRowIndex)}
+                          onInput={e => autoResize(e.currentTarget)}
                           disabled={isNewSaving}
                           placeholder="Description"
                         />
+                      </td>
+                      <td>
+                        <select
+                          ref={el => { newRowSelectRef.current = el; }}
+                          value={newRow.costCodeId}
+                          onChange={e => setNewRowField('costCodeId', e.target.value)}
+                          onBlur={() => handleNewRowBlur(newRowIndex)}
+                          disabled={isNewSaving}
+                          style={{ width: '100%' }}
+                        >
+                          <option value="">— none —</option>
+                          {costCodes.map(cc => (
+                            <option key={cc.id} value={String(cc.id)}>{cc.code} — {cc.name}</option>
+                          ))}
+                        </select>
                       </td>
                       <td>
                         <input
@@ -706,7 +869,7 @@ export function PODetailPage() {
                     </tr>
                     {newRowErr && (
                       <tr>
-                        <td colSpan={6} style={{ padding: '2px 8px', color: '#ef4444', fontSize: 12 }}>
+                        <td colSpan={7} style={{ padding: '2px 8px', color: '#ef4444', fontSize: 12 }}>
                           {newRowErr}
                         </td>
                       </tr>
@@ -717,11 +880,11 @@ export function PODetailPage() {
             </tbody>
             {lineItems.length > 0 && (
               <tfoot>
-                <tr>
-                  <td colSpan={4} style={{ textAlign: 'right', fontWeight: 600, color: '#64748b', fontSize: 13 }}>
+                <tr style={{ borderTop: '2px solid var(--border)' }}>
+                  <td colSpan={5} style={{ textAlign: 'right', fontWeight: 600, color: '#64748b', fontSize: 13, paddingTop: 16, paddingBottom: 16 }}>
                     Total
                   </td>
-                  <td className="currency" style={{ fontWeight: 700, color: '#0f172a' }}>
+                  <td className="currency" style={{ fontWeight: 700, color: '#0f172a', paddingTop: 16, paddingBottom: 16 }}>
                     {formatCurrency(total)}
                   </td>
                   <td></td>
@@ -731,53 +894,235 @@ export function PODetailPage() {
           </table>
         </div>
 
-        {/* Received Qty — separate section */}
-        {lineItems.length > 0 && canEdit && (
-          <div className="table-container" style={{ marginTop: 24 }}>
-            <div className="table-toolbar" style={{ justifyContent: 'space-between' }}>
-              <span style={{ fontWeight: 600, fontSize: 14, color: '#0f172a' }}>Deliveries / Receipt</span>
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => { void handleSaveReceipt(); }}
-                disabled={savingReceipt}
-              >
-                {savingReceipt ? 'Saving…' : 'Save Receipt'}
-              </button>
-              {receiptError && (
-                <span style={{ fontSize: 12, color: '#ef4444' }}>{receiptError}</span>
-              )}
-            </div>
-            <table>
-              <thead>
-                <tr>
-                  <th>Description</th>
-                  <th style={{ textAlign: 'right' }}>Ordered Qty</th>
-                  <th style={{ textAlign: 'right', width: 140 }}>Received Qty</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lineItems.map(li => (
-                  <tr key={li.id}>
-                    <td>{li.description}</td>
-                    <td style={{ textAlign: 'right', color: '#64748b' }}>{li.quantity}</td>
-                    <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={receivedQtys[li.id] ?? '0'}
-                        onChange={e =>
-                          setReceivedQtys(prev => ({ ...prev, [li.id]: e.target.value }))
-                        }
-                        style={{ textAlign: 'right', width: 100 }}
-                      />
+        {/* Deliveries / Receipt section */}
+        {lineItems.length > 0 && canEdit && (() => {
+          const totLineItemTotal = lineItems.reduce((s, li) => s + li.quantity * li.unitPrice, 0);
+          const totClaimedTotal = lineItems.reduce((s, li) => s + (parseFloat(receivedQtys[li.id] ?? '0') || 0) * li.unitPrice, 0);
+          // Previous Claim is each line's already-received amount. Kept in sync with the
+          // receipts ledger by the backend (incremented on save, reversed on delete), so
+          // per-row and footer figures always reconcile with the Previous Claims table.
+          const totPreviousClaim = lineItems.reduce((s, li) => s + li.receivedQuantity * li.unitPrice, 0);
+          const totThisClaim = totClaimedTotal - totPreviousClaim;
+          return (
+            <div className="table-container" style={{ marginTop: 24 }}>
+              <div className="table-toolbar" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontWeight: 600, fontSize: 14, color: '#0f172a' }}>Deliveries / Receipt</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#374151' }}>
+                    <span style={{ whiteSpace: 'nowrap' }}>Supplier Invoice Ref</span>
+                    <input
+                      type="text"
+                      placeholder="e.g. INV-2024-001"
+                      value={invoiceRef}
+                      onChange={e => setInvoiceRef(e.target.value)}
+                      style={{ width: 180 }}
+                    />
+                  </label>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => { void handleSaveReceipt(); }}
+                    disabled={savingReceipt}
+                  >
+                    {savingReceipt ? 'Saving…' : 'Save Receipt'}
+                  </button>
+                </div>
+                {receiptError && (
+                  <span style={{ fontSize: 12, color: '#ef4444', width: '100%' }}>{receiptError}</span>
+                )}
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Description</th>
+                    <th style={{ textAlign: 'right' }}>Line Item Total</th>
+                    <th style={{ textAlign: 'right', width: 130 }}>Received Qty</th>
+                    <th style={{ textAlign: 'right' }}>Claimed Total</th>
+                    <th style={{ textAlign: 'right' }}>Previous Claim</th>
+                    <th style={{ textAlign: 'right' }}>Total This Claim</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lineItems.map(li => {
+                    const lineItemTotal = li.quantity * li.unitPrice;
+                    const receivedQty = parseFloat(receivedQtys[li.id] ?? '0') || 0;
+                    const claimedTotal = receivedQty * li.unitPrice;
+                    const previousClaim = li.receivedQuantity * li.unitPrice;
+                    const thisClaimTotal = claimedTotal - previousClaim;
+                    return (
+                      <tr key={li.id}>
+                        <td>{li.description}</td>
+                        <td className="currency" style={{ color: '#64748b' }}>{formatCurrency(lineItemTotal)}</td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={receivedQtys[li.id] ?? '0'}
+                            onChange={e =>
+                              setReceivedQtys(prev => ({ ...prev, [li.id]: e.target.value }))
+                            }
+                            style={{ textAlign: 'right', width: 100 }}
+                          />
+                        </td>
+                        <td className="currency">{formatCurrency(claimedTotal)}</td>
+                        <td className="currency" style={{ color: '#64748b' }}>{formatCurrency(previousClaim)}</td>
+                        <td className="currency" style={{ fontWeight: 600, color: thisClaimTotal < 0 ? '#ef4444' : '#0f172a' }}>{formatCurrency(thisClaimTotal)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr style={{ borderTop: '2px solid var(--border)' }}>
+                    <td style={{ textAlign: 'right', fontWeight: 600, color: '#64748b', fontSize: 13, paddingTop: 12, paddingBottom: 12 }}>
+                      Total
+                    </td>
+                    <td className="currency" style={{ fontWeight: 700, color: '#0f172a', paddingTop: 12, paddingBottom: 12 }}>
+                      {formatCurrency(totLineItemTotal)}
+                    </td>
+                    <td></td>
+                    <td className="currency" style={{ fontWeight: 700, color: '#0f172a', paddingTop: 12, paddingBottom: 12 }}>
+                      {formatCurrency(totClaimedTotal)}
+                    </td>
+                    <td className="currency" style={{ fontWeight: 700, color: '#64748b', paddingTop: 12, paddingBottom: 12 }}>
+                      {formatCurrency(totPreviousClaim)}
+                    </td>
+                    <td className="currency" style={{ fontWeight: 700, paddingTop: 12, paddingBottom: 12, color: totThisClaim < 0 ? '#ef4444' : '#0f172a' }}>
+                      {formatCurrency(totThisClaim)}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </tfoot>
+              </table>
+            </div>
+          );
+        })()}
+
+        {/* Previous Claims ledger */}
+        {po && (() => {
+          const claimTotal = claimRecords.reduce((s, r) => s + r.totalExTax, 0);
+          return (
+            <div className="table-container" style={{ marginTop: 24 }}>
+              <div className="table-toolbar">
+                <span style={{ fontWeight: 600, fontSize: 14, color: '#0f172a' }}>Previous Claims</span>
+              </div>
+              {claimError && (
+                <div style={{ padding: '6px 16px', fontSize: 12, color: '#ef4444' }}>{claimError}</div>
+              )}
+              <table>
+                <thead>
+                  <tr>
+                    <th>Invoice Reference</th>
+                    <th style={{ textAlign: 'right' }}>Date</th>
+                    <th style={{ textAlign: 'right' }}>Total Ex Tax</th>
+                    {canEdit && <th style={{ width: 100 }}></th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {claimRecords.map(r => (
+                    editingClaimId === r.id ? (
+                      <tr key={r.id}>
+                        <td>
+                          <input
+                            type="text"
+                            value={editingClaimValues.invoiceReference}
+                            onChange={e => setEditingClaimValues(v => ({ ...v, invoiceReference: e.target.value }))}
+                            placeholder="e.g. INV-2024-001"
+                            style={{ width: '100%' }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="date"
+                            value={editingClaimValues.date}
+                            onChange={e => setEditingClaimValues(v => ({ ...v, date: e.target.value }))}
+                            style={{ width: '100%' }}
+                          />
+                        </td>
+                        <td className="currency" style={{ color: '#64748b' }} title="Derived from claimed quantities — edit via the receipt table above">
+                          {formatCurrency(r.totalExTax)}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => { void handleSaveClaim(); }}
+                            disabled={savingClaim}
+                            style={{ marginRight: 4 }}
+                          >
+                            {savingClaim ? '…' : 'Save'}
+                          </button>
+                          <button className="btn btn-secondary btn-sm" onClick={cancelEditClaim}>
+                            Cancel
+                          </button>
+                        </td>
+                      </tr>
+                    ) : confirmDeleteClaimId === r.id ? (
+                      <tr key={r.id} style={{ background: '#fef2f2' }}>
+                        <td colSpan={canEdit ? 4 : 3} style={{ fontSize: 13, color: '#dc2626' }}>
+                          Delete this claim?{' '}
+                          <button
+                            className="btn btn-sm"
+                            style={{ background: '#dc2626', color: '#fff', marginRight: 4 }}
+                            onClick={() => { void handleDeleteClaim(r.id); }}
+                          >
+                            Yes, delete
+                          </button>
+                          <button className="btn btn-secondary btn-sm" onClick={() => setConfirmDeleteClaimId(null)}>
+                            Cancel
+                          </button>
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={r.id}>
+                        <td>{r.invoiceReference ?? <span style={{ color: '#94a3b8' }}>—</span>}</td>
+                        <td style={{ textAlign: 'right', color: '#64748b' }}>{r.date}</td>
+                        <td className="currency">{formatCurrency(r.totalExTax)}</td>
+                        {canEdit && (
+                          <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => startEditClaim(r)}
+                              style={{ marginRight: 4 }}
+                              disabled={editingClaimId !== null}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="btn btn-sm"
+                              style={{ color: '#ef4444', background: 'none', border: '1px solid #fca5a5' }}
+                              onClick={() => setConfirmDeleteClaimId(r.id)}
+                              disabled={editingClaimId !== null}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    )
+                  ))}
+                  {claimRecords.length === 0 && editingClaimId === null && (
+                    <tr>
+                      <td colSpan={canEdit ? 4 : 3} style={{ color: '#94a3b8', fontSize: 13, textAlign: 'center', padding: '16px 0' }}>
+                        No claims recorded yet
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                {claimRecords.length > 0 && (
+                  <tfoot>
+                    <tr style={{ borderTop: '2px solid var(--border)' }}>
+                      <td colSpan={2} style={{ textAlign: 'right', fontWeight: 600, color: '#64748b', fontSize: 13, paddingTop: 12, paddingBottom: 12 }}>
+                        Total
+                      </td>
+                      <td className="currency" style={{ fontWeight: 700, color: '#0f172a', paddingTop: 12, paddingBottom: 12 }}>
+                        {formatCurrency(claimTotal)}
+                      </td>
+                      {canEdit && <td></td>}
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Edit PO modal */}

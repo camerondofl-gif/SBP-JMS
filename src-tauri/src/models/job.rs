@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: i64,
     pub job_number: String,
@@ -15,6 +16,7 @@ pub struct Job {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NewJob {
     pub job_number: String,
     pub name: String,

@@ -6,6 +6,7 @@ export interface EditableRow {
   quantity: string;
   unitPrice: string;
   unit: string;
+  costCodeId: string;
 }
 
 export const EMPTY_ROW: EditableRow = {
@@ -13,6 +14,7 @@ export const EMPTY_ROW: EditableRow = {
   quantity: '1',
   unitPrice: '0.00',
   unit: '',
+  costCodeId: '',
 };
 
 export function lineItemToRow(li: LineItem): EditableRow {
@@ -21,15 +23,18 @@ export function lineItemToRow(li: LineItem): EditableRow {
     quantity: String(li.quantity),
     unitPrice: String(li.unitPrice),
     unit: li.unit ?? '',
+    costCodeId: li.costCodeId != null ? String(li.costCodeId) : '',
   };
 }
 
 export function isDirtyRow(row: EditableRow, li: LineItem): boolean {
+  const rowCostCodeId = row.costCodeId ? parseInt(row.costCodeId) : null;
   return (
     row.description !== li.description ||
     parseFloat(row.quantity) !== li.quantity ||
     parseFloat(row.unitPrice) !== li.unitPrice ||
-    (row.unit || null) !== li.unit
+    (row.unit || null) !== li.unit ||
+    rowCostCodeId !== li.costCodeId
   );
 }
 
@@ -42,7 +47,7 @@ export function useEditableRows(lineItems: LineItem[]) {
   // when items actually change — not just when the caller passes a new array ref.
   // String primitives compare by value, so React's dep check is reference-free.
   const lineItemsKey = lineItems
-    .map(li => `${li.id}:${li.description}:${li.quantity}:${li.unitPrice}:${li.unit ?? ''}`)
+    .map(li => `${li.id}:${li.description}:${li.quantity}:${li.unitPrice}:${li.unit ?? ''}:${li.costCodeId ?? ''}`)
     .join('|');
 
   useEffect(() => {
