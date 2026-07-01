@@ -6,6 +6,8 @@ import { purchaseOrdersApi, lineItemsApi, receiptsApi } from '../api';
 import { useSuppliers } from '@/suppliers/hooks/useSuppliers';
 import { useEditableRows, lineItemToRow } from '../hooks/useEditableRows';
 import { useLineItemHistory } from '../hooks/useLineItemHistory';
+import { usePOExport } from '../hooks/usePOExport';
+import { useRecentlyVisited } from '@/dashboard/hooks/useRecentlyVisited';
 import { JobContextBanner } from '@/shared/components/JobContextBanner';
 import { StatusBadge } from '@/shared/components/StatusBadge';
 import { StatusPillDropdown } from '@/shared/components/StatusPillDropdown';
@@ -37,6 +39,23 @@ function PencilIcon() {
   );
 }
 
+function formatPriceInput(value: string): string {
+  const n = parseFloat(value);
+  if (isNaN(n)) return value;
+  return new Intl.NumberFormat('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+}
+
+function autoResize(el: HTMLTextAreaElement) {
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
+  const row = el.closest('tr');
+  if (row) {
+    const h = `${el.scrollHeight}px`;
+    const inputs = row.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select');
+    inputs.forEach(input => { input.style.height = h; });
+  }
+}
+
 export function PODetailPage() {
   const { id, poId } = useParams<{ id: string; poId: string }>();
   const jobId = parseInt(id!, 10);
@@ -47,6 +66,10 @@ export function PODetailPage() {
   const { po, lineItems, loading, error, refetch } =
     usePurchaseOrderDetail(poIdNum);
   const { suppliers } = useSuppliers();
+  const { recordVisit } = useRecentlyVisited();
+
+  // PDF export
+  const { exportPO, exporting, exportResult, exportError, clearExport } = usePOExport();
 
   // Xero-style editable rows state
   const {
@@ -103,6 +126,9 @@ export function PODetailPage() {
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
+  // Tracks which row's unit price input is focused (to show raw vs. formatted value)
+  const [focusedUnitPrice, setFocusedUnitPrice] = useState<number | 'new' | null>(null);
+
   // Cancel confirmation
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -115,11 +141,29 @@ export function PODetailPage() {
   // One select ref per row (cost code column) — used so blur handler knows focus is still in the row
   const selectRefs = useRef<(HTMLSelectElement | null)[]>([]);
   const newRowSelectRef = useRef<HTMLSelectElement | null>(null);
+  const lineItemsTableRef = useRef<HTMLTableElement>(null);
 
   useEffect(() => {
     jobsApi.get(jobId).then(setJob).catch(() => {});
     costCodesApi.listByJob(jobId).then(setCostCodes).catch(() => {});
   }, [jobId]);
+
+  useEffect(() => {
+    if (po) {
+      const supplierName = po.supplierId
+        ? suppliers.find(s => s.id === po.supplierId)?.name
+        : undefined;
+      const label = supplierName
+        ? `${po.poNumber} - ${supplierName}`
+        : po.poNumber;
+      recordVisit({
+        type: 'po',
+        id: String(po.id),
+        label,
+        path: `/jobs/${jobId}/purchase-orders/${po.id}`,
+      });
+    }
+  }, [po, jobId, recordVisit]);
 
   useEffect(() => {
     const map: Record<number, string> = {};
@@ -327,10 +371,12 @@ export function PODetailPage() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const autoResize = (el: HTMLTextAreaElement) => {
-    el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
-  };
+  useEffect(() => {
+    if (!lineItemsTableRef.current) return;
+    requestAnimationFrame(() => {
+      lineItemsTableRef.current?.querySelectorAll<HTMLTextAreaElement>('textarea').forEach(autoResize);
+    });
+  }, [lineItems]);
 
   // --- Per-cell keyboard handler ---
   const handleCellKeyDown = (
@@ -573,6 +619,13 @@ export function PODetailPage() {
       <div className="page-header">
         <h1 className="page-title">{po.poNumber}</h1>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button
+            className="btn btn-secondary"
+            onClick={() => { void exportPO(poIdNum); }}
+            disabled={exporting}
+          >
+            {exporting ? 'Exporting…' : 'Export PDF'}
+          </button>
           {canEdit && (
             <button className="btn btn-secondary" onClick={() => setShowEditModal(true)}>
               <PencilIcon /> Edit PO
@@ -604,6 +657,55 @@ export function PODetailPage() {
           )}
         </div>
       </div>
+
+      {exportResult && (
+        <div
+          style={{
+            margin: '0 32px',
+            padding: '8px 12px',
+            background: '#f0fdf4',
+            border: '1px solid #bbf7d0',
+            borderRadius: 6,
+            fontSize: 13,
+            color: '#15803d',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <span>Saved to {exportResult.path}</span>
+          <button
+            onClick={clearExport}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#15803d', fontSize: 16, lineHeight: 1 }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {exportError && (
+        <div
+          style={{
+            margin: '0 32px',
+            padding: '8px 12px',
+            background: '#fefce8',
+            border: '1px solid #fde68a',
+            borderRadius: 6,
+            fontSize: 13,
+            color: '#92400e',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <span>{exportError}</span>
+          <button
+            onClick={clearExport}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#92400e', fontSize: 16, lineHeight: 1 }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {cancelError && <div className="error-msg" style={{ margin: '0 32px' }}>{cancelError}</div>}
 
@@ -661,7 +763,7 @@ export function PODetailPage() {
           <div className="table-toolbar">
             <span style={{ fontWeight: 600, fontSize: 14, color: '#0f172a' }}>Line Items</span>
           </div>
-          <table className="line-items-table">
+          <table ref={lineItemsTableRef} className="line-items-table">
             <thead>
               <tr>
                 <th>Description</th>
@@ -688,10 +790,9 @@ export function PODetailPage() {
                           ref={setInputRef(rowIndex, 0)}
                           rows={1}
                           value={row.description}
-                          onChange={e => { setRowField(li.id, 'description', e.target.value); autoResize(e.target); }}
+                          onChange={e => { setRowField(li.id, 'description', e.target.value); setTimeout(() => autoResize(e.target), 0); }}
                           onKeyDown={e => handleCellKeyDown(e, rowIndex, 0, li.id)}
                           onBlur={() => handleRowBlur(rowIndex, li.id)}
-                          onInput={e => autoResize(e.currentTarget)}
                           disabled={isSaving || !canEdit}
                           placeholder="Description"
                         />
@@ -741,13 +842,13 @@ export function PODetailPage() {
                       <td>
                         <input
                           ref={setInputRef(rowIndex, 3)}
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={row.unitPrice}
-                          onChange={e => setRowField(li.id, 'unitPrice', e.target.value)}
+                          type="text"
+                          inputMode="decimal"
+                          value={focusedUnitPrice === li.id ? row.unitPrice : formatPriceInput(row.unitPrice)}
+                          onFocus={() => setFocusedUnitPrice(li.id)}
+                          onChange={e => setRowField(li.id, 'unitPrice', e.target.value.replace(/[^0-9.]/g, ''))}
                           onKeyDown={e => handleCellKeyDown(e, rowIndex, 3, li.id)}
-                          onBlur={() => handleRowBlur(rowIndex, li.id)}
+                          onBlur={() => { setFocusedUnitPrice(null); handleRowBlur(rowIndex, li.id); }}
                           disabled={isSaving || !canEdit}
                           style={{ textAlign: 'right', width: '100%' }}
                         />
@@ -786,7 +887,7 @@ export function PODetailPage() {
                 const isNewSaving = savingIds.has('new');
                 const newRowErr = rowErrors['new'];
                 return (
-                  <React.Fragment>
+                  <React.Fragment key="new-row">
                     <tr style={{ opacity: isNewSaving ? 0.6 : 1 }}>
                       <td>
                         <textarea
@@ -796,10 +897,9 @@ export function PODetailPage() {
                           }}
                           rows={1}
                           value={newRow.description}
-                          onChange={e => { setNewRowField('description', e.target.value); autoResize(e.target); }}
+                          onChange={e => { setNewRowField('description', e.target.value); setTimeout(() => autoResize(e.target), 0); }}
                           onKeyDown={e => handleCellKeyDown(e, newRowIndex, 0, 'new')}
                           onBlur={() => handleNewRowBlur(newRowIndex)}
-                          onInput={e => autoResize(e.currentTarget)}
                           disabled={isNewSaving}
                           placeholder="Description"
                         />
@@ -849,13 +949,13 @@ export function PODetailPage() {
                       <td>
                         <input
                           ref={setInputRef(newRowIndex, 3)}
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={newRow.unitPrice}
-                          onChange={e => setNewRowField('unitPrice', e.target.value)}
+                          type="text"
+                          inputMode="decimal"
+                          value={focusedUnitPrice === 'new' ? newRow.unitPrice : formatPriceInput(newRow.unitPrice)}
+                          onFocus={() => setFocusedUnitPrice('new')}
+                          onChange={e => setNewRowField('unitPrice', e.target.value.replace(/[^0-9.]/g, ''))}
                           onKeyDown={e => handleCellKeyDown(e, newRowIndex, 3, 'new')}
-                          onBlur={() => handleNewRowBlur(newRowIndex)}
+                          onBlur={() => { setFocusedUnitPrice(null); handleNewRowBlur(newRowIndex); }}
                           disabled={isNewSaving}
                           style={{ textAlign: 'right', width: '100%' }}
                         />
