@@ -413,11 +413,17 @@ export function PODetailPage() {
 
   // --- Blur save (focus left the row entirely) ---
   const handleRowBlur = (rowIndex: number, id: number) => {
+    // Check if focus is moving to a navigation element or outside the table
+    const focused = document.activeElement as HTMLElement;
+    if (focused?.closest('.sidebar-nav') || focused?.closest('a[href]')) {
+      // Don't save, allow navigation to proceed
+      return;
+    }
     setTimeout(() => {
-      const focused = document.activeElement;
+      const nowFocused = document.activeElement;
       const rowInputs = inputRefs.current[rowIndex] ?? [];
       const rowSelect = selectRefs.current[rowIndex];
-      const stillInRow = rowInputs.some(input => input === focused) || focused === rowSelect;
+      const stillInRow = rowInputs.some(input => input === nowFocused) || nowFocused === rowSelect;
       if (!stillInRow && isDirty(id)) {
         void handleSaveRow(id);
       }
@@ -425,12 +431,18 @@ export function PODetailPage() {
   };
 
   const handleNewRowBlur = (rowIndex: number) => {
+    // Check if focus is moving to a navigation element
+    const focused = document.activeElement as HTMLElement;
+    if (focused?.closest('.sidebar-nav') || focused?.closest('a[href]')) {
+      // Don't save, allow navigation to proceed
+      return;
+    }
     setTimeout(() => {
-      const focused = document.activeElement;
+      const nowFocused = document.activeElement;
       const rowInputs = inputRefs.current[rowIndex] ?? [];
-      const isNewRowDesc = focused === newRowDescRef.current;
-      const isNewRowSelect = focused === newRowSelectRef.current;
-      const stillInRow = rowInputs.some(input => input === focused) || isNewRowDesc || isNewRowSelect;
+      const isNewRowDesc = nowFocused === newRowDescRef.current;
+      const isNewRowSelect = nowFocused === newRowSelectRef.current;
+      const stillInRow = rowInputs.some(input => input === nowFocused) || isNewRowDesc || isNewRowSelect;
       if (!stillInRow && newRow.description.trim()) {
         void handleSaveNewRow();
       }
