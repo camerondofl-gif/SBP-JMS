@@ -413,34 +413,28 @@ export function PODetailPage() {
 
   // --- Blur save (focus left the row entirely) ---
   const handleRowBlur = (rowIndex: number, id: number) => {
-    // Defer blur-save to allow navigation to complete first
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        const nowFocused = document.activeElement;
-        const rowInputs = inputRefs.current[rowIndex] ?? [];
-        const rowSelect = selectRefs.current[rowIndex];
-        const stillInRow = rowInputs.some(input => input === nowFocused) || nowFocused === rowSelect;
-        if (!stillInRow && isDirty(id)) {
-          void handleSaveRow(id);
-        }
-      }, 100);
-    });
+    setTimeout(() => {
+      const focused = document.activeElement;
+      const rowInputs = inputRefs.current[rowIndex] ?? [];
+      const rowSelect = selectRefs.current[rowIndex];
+      const stillInRow = rowInputs.some(input => input === focused) || focused === rowSelect;
+      if (!stillInRow && isDirty(id)) {
+        void handleSaveRow(id);
+      }
+    }, 0);
   };
 
   const handleNewRowBlur = (rowIndex: number) => {
-    // Defer blur-save to allow navigation to complete first
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        const nowFocused = document.activeElement;
-        const rowInputs = inputRefs.current[rowIndex] ?? [];
-        const isNewRowDesc = nowFocused === newRowDescRef.current;
-        const isNewRowSelect = nowFocused === newRowSelectRef.current;
-        const stillInRow = rowInputs.some(input => input === nowFocused) || isNewRowDesc || isNewRowSelect;
-        if (!stillInRow && newRow.description.trim()) {
-          void handleSaveNewRow();
-        }
-      }, 100);
-    });
+    setTimeout(() => {
+      const focused = document.activeElement;
+      const rowInputs = inputRefs.current[rowIndex] ?? [];
+      const isNewRowDesc = focused === newRowDescRef.current;
+      const isNewRowSelect = focused === newRowSelectRef.current;
+      const stillInRow = rowInputs.some(input => input === focused) || isNewRowDesc || isNewRowSelect;
+      if (!stillInRow && newRow.description.trim()) {
+        void handleSaveNewRow();
+      }
+    }, 0);
   };
 
   // --- Claim records (receipts ledger) ---
@@ -1231,8 +1225,8 @@ export function PODetailPage() {
         })()}
       </div>
 
-      {/* Edit PO modal - only render if both conditions are true */}
-      {showEditModal === true && po ? (
+      {/* Edit PO modal */}
+      {showEditModal && po && (
         <Modal title="Edit Purchase Order" onClose={() => { setShowEditModal(false); setEditError(null); }}>
           {editError && <div className="error-msg" style={{ marginBottom: 16 }}>{editError}</div>}
           <POForm
@@ -1243,7 +1237,7 @@ export function PODetailPage() {
             isLoading={editSaving}
           />
         </Modal>
-      ) : null}
+      )}
     </>
   );
 }
