@@ -413,40 +413,34 @@ export function PODetailPage() {
 
   // --- Blur save (focus left the row entirely) ---
   const handleRowBlur = (rowIndex: number, id: number) => {
-    // Check if focus is moving to a navigation element or outside the table
-    const focused = document.activeElement as HTMLElement;
-    if (focused?.closest('.sidebar-nav') || focused?.closest('a[href]')) {
-      // Don't save, allow navigation to proceed
-      return;
-    }
-    setTimeout(() => {
-      const nowFocused = document.activeElement;
-      const rowInputs = inputRefs.current[rowIndex] ?? [];
-      const rowSelect = selectRefs.current[rowIndex];
-      const stillInRow = rowInputs.some(input => input === nowFocused) || nowFocused === rowSelect;
-      if (!stillInRow && isDirty(id)) {
-        void handleSaveRow(id);
-      }
-    }, 0);
+    // Defer blur-save to allow navigation to complete first
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const nowFocused = document.activeElement;
+        const rowInputs = inputRefs.current[rowIndex] ?? [];
+        const rowSelect = selectRefs.current[rowIndex];
+        const stillInRow = rowInputs.some(input => input === nowFocused) || nowFocused === rowSelect;
+        if (!stillInRow && isDirty(id)) {
+          void handleSaveRow(id);
+        }
+      }, 100);
+    });
   };
 
   const handleNewRowBlur = (rowIndex: number) => {
-    // Check if focus is moving to a navigation element
-    const focused = document.activeElement as HTMLElement;
-    if (focused?.closest('.sidebar-nav') || focused?.closest('a[href]')) {
-      // Don't save, allow navigation to proceed
-      return;
-    }
-    setTimeout(() => {
-      const nowFocused = document.activeElement;
-      const rowInputs = inputRefs.current[rowIndex] ?? [];
-      const isNewRowDesc = nowFocused === newRowDescRef.current;
-      const isNewRowSelect = nowFocused === newRowSelectRef.current;
-      const stillInRow = rowInputs.some(input => input === nowFocused) || isNewRowDesc || isNewRowSelect;
-      if (!stillInRow && newRow.description.trim()) {
-        void handleSaveNewRow();
-      }
-    }, 0);
+    // Defer blur-save to allow navigation to complete first
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const nowFocused = document.activeElement;
+        const rowInputs = inputRefs.current[rowIndex] ?? [];
+        const isNewRowDesc = nowFocused === newRowDescRef.current;
+        const isNewRowSelect = nowFocused === newRowSelectRef.current;
+        const stillInRow = rowInputs.some(input => input === nowFocused) || isNewRowDesc || isNewRowSelect;
+        if (!stillInRow && newRow.description.trim()) {
+          void handleSaveNewRow();
+        }
+      }, 100);
+    });
   };
 
   // --- Claim records (receipts ledger) ---
@@ -1237,8 +1231,8 @@ export function PODetailPage() {
         })()}
       </div>
 
-      {/* Edit PO modal */}
-      {showEditModal && po && (
+      {/* Edit PO modal - only render if both conditions are true */}
+      {showEditModal === true && po ? (
         <Modal title="Edit Purchase Order" onClose={() => { setShowEditModal(false); setEditError(null); }}>
           {editError && <div className="error-msg" style={{ marginBottom: 16 }}>{editError}</div>}
           <POForm
@@ -1249,7 +1243,7 @@ export function PODetailPage() {
             isLoading={editSaving}
           />
         </Modal>
-      )}
+      ) : null}
     </>
   );
 }
