@@ -4,6 +4,8 @@ import type { PurchaseOrder, LineItem, NewPurchaseOrder, NewLineItem, Receipt, N
 export const purchaseOrdersApi = {
   listByJob: (jobId: number): Promise<PurchaseOrder[]> =>
     invoke("list_purchase_orders", { jobId }),
+  listByCostCode: (costCodeId: number): Promise<PurchaseOrder[]> =>
+    invoke("list_purchase_orders_by_cost_code", { costCodeId }),
   get: (id: number): Promise<PurchaseOrder> => invoke("get_purchase_order", { id }),
   create: (po: NewPurchaseOrder): Promise<PurchaseOrder> => invoke("create_purchase_order", { po }),
   update: (id: number, po: NewPurchaseOrder): Promise<PurchaseOrder> =>

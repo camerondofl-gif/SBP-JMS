@@ -1,5 +1,7 @@
 export type * from "./job";
 export type * from "./budget";
+export type * from "./dashboard";
+export type * from "./programme";
 export type * from "./purchase-order";
 export type * from "./receipt";
 export type * from "./supplier";

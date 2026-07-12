@@ -1,0 +1,25 @@
+[package]
+name = "sbp-jms-mcp"
+version = "0.1.0"
+description = "MCP server exposing SBP JMS data to Claude Desktop over stdio"
+edition = "2021"
+
+[[bin]]
+name = "sbp-jms-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Reuse the app's command functions, models, and DB layer — no query duplication.
+# The package is `sbp-jms`; its library crate is imported as `sbp_jms_lib`.
+sbp-jms = { path = "../src-tauri" }
+
+# Official Rust MCP SDK. `server` + `macros` are default features; `transport-io`
+# adds the stdio transport Claude Desktop uses. `schemars` (for tool input schemas)
+# comes via the `server` feature and is re-exported as `rmcp::schemars`.
+rmcp = { version = "1.7", features = ["transport-io"] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "5"
+anyhow = "1"

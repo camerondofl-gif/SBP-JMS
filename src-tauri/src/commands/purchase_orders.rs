@@ -250,3 +250,21 @@ pub fn delete_line_item(id: i64) -> Result<(), String> {
         Ok(())
     })
 }
+
+#[tauri::command]
+pub fn list_purchase_orders_by_cost_code(cost_code_id: i64) -> Result<Vec<PurchaseOrder>, String> {
+    with_db(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT po.id, po.job_id, po.po_number, po.supplier_id, po.status,
+                    po.issued_date, po.notes, po.supplier_invoice_ref, po.created_at, po.updated_at,
+                    COALESCE((SELECT SUM(li2.quantity * li2.unit_price) FROM line_items li2 WHERE li2.purchase_order_id = po.id), 0) as total_amount
+             FROM purchase_orders po
+             JOIN line_items li ON li.purchase_order_id = po.id AND li.cost_code_id = ?1
+             ORDER BY po.po_number",
+        )?;
+        let pos = stmt
+            .query_map(params![cost_code_id], row_to_po)?
+            .collect::<rusqlite::Result<Vec<PurchaseOrder>>>()?;
+        Ok(pos)
+    })
+}

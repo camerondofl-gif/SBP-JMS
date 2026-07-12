@@ -1,6 +1,10 @@
 pub mod budgets;
+pub mod dashboard;
 pub mod documents;
+pub mod excel_export;
+pub mod export;
 pub mod jobs;
+pub mod programme;
 pub mod purchase_orders;
 pub mod receipts;
 pub mod site_progress;

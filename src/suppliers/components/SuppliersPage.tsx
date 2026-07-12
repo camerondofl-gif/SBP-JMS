@@ -28,6 +28,7 @@ export function SuppliersPage() {
   const { suppliers, loading, error, createSupplier, updateSupplier, deleteSupplier } = useSuppliers();
   const [showModal, setShowModal] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  const [deletingSupplier, setDeletingSupplier] = useState<Supplier | null>(null);
   const [saving, setSaving] = useState(false);
 
   const handleCreate = async (supplier: NewSupplier) => {
@@ -51,9 +52,10 @@ export function SuppliersPage() {
     }
   };
 
-  const handleDelete = async (supplier: Supplier) => {
-    if (!window.confirm(`Delete supplier "${supplier.name}"? This cannot be undone.`)) return;
-    await deleteSupplier(supplier.id);
+  const handleDeleteConfirm = async () => {
+    if (!deletingSupplier) return;
+    await deleteSupplier(deletingSupplier.id);
+    setDeletingSupplier(null);
   };
 
   return (
@@ -117,7 +119,7 @@ export function SuppliersPage() {
                             className="btn btn-ghost btn-sm"
                             title="Delete"
                             style={{ color: '#ef4444' }}
-                            onClick={() => { void handleDelete(s); }}
+                            onClick={() => setDeletingSupplier(s)}
                           >
                             <TrashIcon />
                           </button>
@@ -150,6 +152,21 @@ export function SuppliersPage() {
             onCancel={() => setEditingSupplier(null)}
             isLoading={saving}
           />
+        </Modal>
+      )}
+
+      {deletingSupplier && (
+        <Modal
+          title="Delete Supplier"
+          onClose={() => setDeletingSupplier(null)}
+          footer={
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="btn btn-ghost" onClick={() => setDeletingSupplier(null)}>Cancel</button>
+              <button className="btn btn-danger" onClick={() => { void handleDeleteConfirm(); }}>Delete</button>
+            </div>
+          }
+        >
+          <p>Delete supplier <strong>{deletingSupplier.name}</strong>? This cannot be undone.</p>
         </Modal>
       )}
     </>

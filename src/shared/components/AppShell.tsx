@@ -51,6 +51,19 @@ function UsersIcon() {
   );
 }
 
+function ProgrammeIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+      <line x1="3" y1="6" x2="10" y2="6" />
+      <line x1="3" y1="12" x2="16" y2="12" />
+      <line x1="3" y1="18" x2="13" y2="18" />
+      <rect x="10" y="4" width="8" height="4" rx="1" />
+      <rect x="16" y="10" width="5" height="4" rx="1" />
+      <rect x="13" y="16" width="7" height="4" rx="1" />
+    </svg>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const jobMatch = useMatch('/jobs/:id/*');
   const jobId = jobMatch?.params?.id;
@@ -94,6 +107,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 style={{ paddingLeft: 32 }}
               >
                 <POIcon /> Purchase Orders
+              </NavLink>
+              <NavLink
+                to={`/jobs/${jobId}/programme`}
+                className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+                style={{ paddingLeft: 32 }}
+              >
+                <ProgrammeIcon /> Programme
               </NavLink>
             </>
           )}

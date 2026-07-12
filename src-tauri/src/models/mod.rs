@@ -1,6 +1,8 @@
 pub mod budget;
+pub mod dashboard;
 pub mod document;
 pub mod job;
+pub mod programme;
 pub mod purchase_order;
 pub mod receipt;
 pub mod site_progress;

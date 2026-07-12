@@ -6,6 +6,10 @@ export default defineConfig(({ command }) => ({
   plugins: [react()],
   clearScreen: false,
   server: {
+    // Pin to IPv4 so the Tauri webview (which loads 127.0.0.1) always reaches
+    // the dev server. Binding to "localhost" can resolve to IPv6-only (::1),
+    // which the webview can't connect to → blank white screen.
+    host: "127.0.0.1",
     port: 1420,
     strictPort: true,
     watch: {

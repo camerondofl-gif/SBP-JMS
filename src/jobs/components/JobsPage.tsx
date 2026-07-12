@@ -4,6 +4,7 @@ import { useJobs } from '../hooks/useJobs';
 import { JobForm } from './JobForm';
 import { Modal } from '@/shared/components/Modal';
 import { StatusBadge } from '@/shared/components/StatusBadge';
+import { useRecentlyVisited } from '@/dashboard/hooks/useRecentlyVisited';
 import type { Job, NewJob, JobStatus } from '@/types';
 
 const statusFilterOptions: { value: string; label: string }[] = [
@@ -38,12 +39,14 @@ function TrashIcon() {
 export function JobsPage() {
   const navigate = useNavigate();
   const { jobs, loading, error, createJob, updateJob, deleteJob } = useJobs();
+  const { recordVisit } = useRecentlyVisited();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingJob, setEditingJob] = useState<Job | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [deletingJob, setDeletingJob] = useState<Job | null>(null);
 
   const filtered = jobs.filter((j) => {
     const matchesSearch =
@@ -79,12 +82,19 @@ export function JobsPage() {
     }
   };
 
-  const handleDelete = async (job: Job) => {
-    if (!window.confirm(`Delete job "${job.jobNumber} — ${job.name}"? This cannot be undone.`)) return;
-    await deleteJob(job.id);
+  const handleDeleteConfirm = async () => {
+    if (!deletingJob) return;
+    await deleteJob(deletingJob.id);
+    setDeletingJob(null);
   };
 
   const handleRowClick = (job: Job) => {
+    recordVisit({
+      type: 'job',
+      id: String(job.id),
+      label: job.name,
+      path: `/jobs/${job.id}`,
+    });
     void navigate(`/jobs/${job.id}`);
   };
 
@@ -168,7 +178,7 @@ export function JobsPage() {
                             className="btn btn-ghost btn-sm"
                             title="Delete"
                             style={{ color: '#ef4444' }}
-                            onClick={() => { void handleDelete(job); }}
+                            onClick={() => setDeletingJob(job)}
                           >
                             <TrashIcon />
                           </button>
@@ -202,6 +212,22 @@ export function JobsPage() {
             onCancel={() => setEditingJob(null)}
             isLoading={saving}
           />
+        </Modal>
+      )}
+
+      {deletingJob && (
+        <Modal
+          title="Delete Job"
+          onClose={() => setDeletingJob(null)}
+          footer={
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="btn btn-ghost" onClick={() => setDeletingJob(null)}>Cancel</button>
+              <button className="btn btn-danger" onClick={() => { void handleDeleteConfirm(); }}>Delete</button>
+            </div>
+          }
+        >
+          <p>Delete job <strong>{deletingJob.jobNumber} — {deletingJob.name}</strong>?</p>
+          <p style={{ color: '#64748b', marginTop: 8 }}>This will permanently remove the job and all associated purchase orders, budgets, and documents. This cannot be undone.</p>
         </Modal>
       )}
     </>

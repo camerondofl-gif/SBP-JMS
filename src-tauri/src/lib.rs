@@ -1,6 +1,9 @@
-mod commands;
-mod db;
-mod models;
+// Modules are `pub` so the standalone MCP server crate (../mcp) can reuse the same
+// command functions, models, and DB layer instead of duplicating queries.
+// See docs/MCP.md.
+pub mod commands;
+pub mod db;
+pub mod models;
 
 use tauri::Manager;
 
@@ -15,10 +18,28 @@ pub fn run() {
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
             std::fs::create_dir_all(&app_data_dir).expect("failed to create app data dir");
-            db::init(app_data_dir)?;
+            db::init(app_data_dir.clone())?;
+
+            // Copy bundled Word template to app-data dir so the MCP server can
+            // read it without an AppHandle (see commands::export::read_mcp_template).
+            if let Ok(resource_dir) = app.path().resource_dir() {
+                let src = resource_dir
+                    .join("templates")
+                    .join("SBP Purchase Order Template.docx");
+                let dst_dir = app_data_dir.join("templates");
+                let dst = dst_dir.join("SBP Purchase Order Template.docx");
+                if src.exists() && !dst.exists() {
+                    let _ = std::fs::create_dir_all(&dst_dir);
+                    let _ = std::fs::copy(&src, &dst);
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::dashboard::get_dashboard_kpis,
+            commands::dashboard::list_recent_purchase_orders,
+            commands::dashboard::list_tasks_for_date,
             commands::jobs::list_jobs,
             commands::jobs::get_job,
             commands::jobs::create_job,
@@ -44,6 +65,7 @@ pub fn run() {
             commands::purchase_orders::create_line_item,
             commands::purchase_orders::update_line_item,
             commands::purchase_orders::delete_line_item,
+            commands::purchase_orders::list_purchase_orders_by_cost_code,
             commands::receipts::list_receipts,
             commands::receipts::create_receipt,
             commands::receipts::update_receipt,
@@ -53,6 +75,13 @@ pub fn run() {
             commands::suppliers::create_supplier,
             commands::suppliers::update_supplier,
             commands::suppliers::delete_supplier,
+            commands::excel_export::export_budget_to_excel,
+            commands::excel_export::export_programme_to_excel,
+            commands::export::get_po_export_data,
+            commands::export::get_template_bytes,
+            commands::export::save_filled_docx_as_pdf,
+            commands::export::export_po_to_pdf,
+            commands::export::save_programme_export,
             commands::documents::list_documents,
             commands::documents::get_document,
             commands::documents::create_document,
@@ -62,6 +91,19 @@ pub fn run() {
             commands::site_progress::get_site_progress_report,
             commands::site_progress::create_site_progress_report,
             commands::site_progress::delete_site_progress_report,
+            commands::programme::list_programme_versions,
+            commands::programme::create_programme_version,
+            commands::programme::update_programme_version,
+            commands::programme::delete_programme_version,
+            commands::programme::duplicate_programme_version,
+            commands::programme::list_programme_tasks,
+            commands::programme::create_programme_task,
+            commands::programme::update_programme_task,
+            commands::programme::bulk_update_programme_tasks,
+            commands::programme::delete_programme_task,
+            commands::programme::add_task_dependency,
+            commands::programme::update_task_dependency,
+            commands::programme::delete_task_dependency,
         ])
         .run(tauri::generate_context!())
         .expect("error running SBP JMS");

@@ -142,7 +142,8 @@ tr:hover .row-actions { opacity: 1; }
 .line-items-table td input:disabled,
 .line-items-table td select:disabled,
 .line-items-table td textarea:disabled { background: #f8fafc; color: var(--text-secondary); }
-.line-items-table td select { height: 36px; }
+.line-items-table td select { min-height: 36px; }
+.line-items-table td input { min-height: 36px; }
 .line-items-table td textarea { resize: none; overflow: hidden; min-height: 36px; line-height: 1.4; }
 
 /* PO detail header card */
@@ -150,3 +151,66 @@ tr:hover .row-actions { opacity: 1; }
 .po-header-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
 .po-header-field label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-secondary); margin-bottom: 4px; display: block; }
 .po-header-field p { margin: 0; font-size: 14px; color: var(--text-primary); font-weight: 500; }
+
+/* Budget stats cards */
+.budget-stats-row { display: flex; gap: 16px; margin-bottom: 24px; }
+.budget-stat-card { flex: 1; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 6px; }
+.budget-stat-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); }
+.budget-stat-value { font-size: 22px; font-weight: 700; color: var(--text-primary); }
+
+/* Danger ghost button */
+.btn-danger-ghost { background: transparent; color: #ef4444; border: none; }
+.btn-danger-ghost:hover { background: #fef2f2; }
+
+/* Dropdown menu */
+.dropdown-menu { position: absolute; background: white; border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0,0,0,0.12); min-width: 140px; padding: 4px 0; z-index: 50; }
+.dropdown-item { display: block; width: 100%; padding: 8px 14px; font-size: 13px; color: var(--text-primary); background: none; border: none; text-align: left; cursor: pointer; }
+.dropdown-item:hover { background: #f8fafc; }
+.dropdown-item--danger { color: #ef4444; }
+.dropdown-item--danger:hover { background: #fef2f2; }
+
+/* Programme page */
+.programme-page { display: flex; flex-direction: column; min-height: 0; }
+.programme-version-tabs { display: flex; gap: 2px; padding: 0 0 0 32px; border-bottom: 2px solid var(--border); margin: 12px 0 0; flex-wrap: wrap; }
+.programme-tab { display: inline-flex; align-items: center; padding: 8px 14px 10px; font-size: 13px; font-weight: 500; color: var(--text-secondary); background: none; border: none; border-bottom: 2px solid transparent; cursor: pointer; margin-bottom: -2px; transition: all 0.12s; }
+.programme-tab:hover { color: var(--text-primary); }
+.programme-tab--active { color: var(--accent); border-bottom-color: var(--accent); }
+.programme-tab-menu-btn { background: none; border: none; cursor: pointer; color: var(--text-secondary); padding: 4px 6px; font-size: 14px; border-radius: 4px; line-height: 1; }
+.programme-tab-menu-btn:hover { background: rgba(0,0,0,0.06); color: var(--text-primary); }
+.programme-gantt-area { flex: 1; padding: 16px 32px 32px; overflow: auto; }
+/* The library owns horizontal scrolling of the timeline (its own scrollbar +
+   wheel). We must NOT add overflow-x here or the whole chart double-scrolls and
+   the custom Day header desyncs. */
+.gantt-wrapper { overflow: hidden; }
+.gantt-wrapper .gantt-container { min-width: 0; }
+/* In Day view we render our own MS-Project-style header over the library's,
+   so hide the library's calendar group. */
+.gantt-wrapper.custom-day-header g.calendar { display: none !important; }
+
+/* Error banner inside modals */
+.error-banner { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; padding: 10px 14px; border-radius: var(--radius); font-size: 13px; }
+
+/* Toast animation */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Print / PDF export */
+@media print {
+  .sidebar { display: none !important; }
+  .page-header { display: none !important; }
+  .programme-version-tabs { display: none !important; }
+  .gantt-view-controls { display: none !important; }
+  .programme-gantt-area { padding: 0 !important; overflow: visible !important; height: auto !important; }
+  .gantt-wrapper { overflow: visible !important; height: auto !important; }
+  .gantt-wrapper > div,
+  .gantt-wrapper > div > div,
+  .gantt-wrapper svg { overflow: visible !important; }
+  .app-layout { display: block !important; height: auto !important; }
+  .main-content { overflow: visible !important; height: auto !important; }
+  body { background: white !important; height: auto !important; overflow: visible !important; }
+  /* Hide action buttons within the task table when printing */
+  body.printing [title="Delete"] { display: none !important; }
+  @page { size: A3 landscape; margin: 10mm; }
+}
