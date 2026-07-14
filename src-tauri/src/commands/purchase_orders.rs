@@ -148,6 +148,13 @@ pub fn create_purchase_order(po: NewPurchaseOrder) -> Result<PurchaseOrder, Stri
             ],
         )?;
         let id = conn.last_insert_rowid();
+        if po.status == "issued" {
+            if let Some(supplier_id) = po.supplier_id {
+                crate::commands::swms::ensure_subcontractor_swms_for_supplier(
+                    conn, po.job_id, supplier_id,
+                )?;
+            }
+        }
         fetch_po_by_id(conn, id)
     })
 }
@@ -167,6 +174,13 @@ pub fn update_purchase_order(id: i64, po: NewPurchaseOrder) -> Result<PurchaseOr
                 id,
             ],
         )?;
+        if po.status == "issued" {
+            if let Some(supplier_id) = po.supplier_id {
+                crate::commands::swms::ensure_subcontractor_swms_for_supplier(
+                    conn, po.job_id, supplier_id,
+                )?;
+            }
+        }
         fetch_po_by_id(conn, id)
     })
 }
