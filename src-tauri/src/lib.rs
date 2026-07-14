@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod db;
 pub mod models;
+pub mod paths;
 
 use tauri::Manager;
 
@@ -20,17 +21,23 @@ pub fn run() {
             std::fs::create_dir_all(&app_data_dir).expect("failed to create app data dir");
             db::init(app_data_dir.clone())?;
 
-            // Copy bundled Word template to app-data dir so the MCP server can
-            // read it without an AppHandle (see commands::export::read_mcp_template).
+            // Copy bundled Word templates to app-data dir so the MCP server can
+            // read them without an AppHandle (see commands::export::read_mcp_template).
+            // Existing copies are never overwritten so user edits persist.
             if let Ok(resource_dir) = app.path().resource_dir() {
-                let src = resource_dir
-                    .join("templates")
-                    .join("SBP Purchase Order Template.docx");
+                let src_dir = resource_dir.join("templates");
                 let dst_dir = app_data_dir.join("templates");
-                let dst = dst_dir.join("SBP Purchase Order Template.docx");
-                if src.exists() && !dst.exists() {
-                    let _ = std::fs::create_dir_all(&dst_dir);
-                    let _ = std::fs::copy(&src, &dst);
+                if let Ok(entries) = std::fs::read_dir(&src_dir) {
+                    for entry in entries.flatten() {
+                        let src = entry.path();
+                        if src.extension().map_or(false, |e| e == "docx") {
+                            let dst = dst_dir.join(entry.file_name());
+                            if !dst.exists() {
+                                let _ = std::fs::create_dir_all(&dst_dir);
+                                let _ = std::fs::copy(&src, &dst);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -44,6 +51,7 @@ pub fn run() {
             commands::jobs::get_job,
             commands::jobs::create_job,
             commands::jobs::update_job,
+            commands::jobs::update_job_emergency_info,
             commands::jobs::delete_job,
             commands::budgets::list_budgets,
             commands::budgets::get_budget,
@@ -81,7 +89,42 @@ pub fn run() {
             commands::export::get_template_bytes,
             commands::export::save_filled_docx_as_pdf,
             commands::export::export_po_to_pdf,
+            commands::export::send_po_email,
             commands::export::save_programme_export,
+            commands::export::get_swms_export_data,
+            commands::export::export_swms_to_pdf,
+            commands::swms::list_swms,
+            commands::swms::get_swms,
+            commands::swms::create_swms,
+            commands::swms::update_swms,
+            commands::swms::delete_swms,
+            commands::swms::set_swms_tasks,
+            commands::swms::list_swms_tasks,
+            commands::swms::list_swms_task_library,
+            commands::swms::create_swms_task,
+            commands::swms::update_swms_task,
+            commands::swms::delete_swms_task,
+            commands::swms::create_swms_task_item,
+            commands::swms::update_swms_task_item,
+            commands::swms::delete_swms_task_item,
+            commands::swms::list_subcontractor_swms,
+            commands::swms::get_subcontractor_swms,
+            commands::swms::create_subcontractor_swms,
+            commands::swms::update_subcontractor_swms,
+            commands::swms::delete_subcontractor_swms,
+            commands::swms::list_swms_checklist_items,
+            commands::swms::create_swms_checklist_item,
+            commands::swms::update_swms_checklist_item,
+            commands::swms::delete_swms_checklist_item,
+            commands::swms::save_swms_review,
+            commands::swms::list_swms_review_items,
+            commands::swms::get_setting,
+            commands::swms::set_setting,
+            commands::swms::list_settings,
+            commands::swms::resolve_job_folder,
+            commands::swms::pick_and_store_subcontractor_swms,
+            commands::swms::open_path,
+            commands::swms::open_swms_request_email,
             commands::documents::list_documents,
             commands::documents::get_document,
             commands::documents::create_document,

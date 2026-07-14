@@ -50,8 +50,10 @@ with the `SBP_JMS_DATA_DIR` env var (used for tests against a throwaway DB).
 
 ## Commands exposed
 
-Jobs, budgets/cost codes, purchase orders/line items, receipts, suppliers, and
-programme (Gantt) versions/tasks/dependencies all have 1:1 tools. Notable ones:
+Jobs, budgets/cost codes, purchase orders/line items, receipts, suppliers,
+programme (Gantt) versions/tasks/dependencies, SWMS (documents, task library,
+subcontractor tracking, review checklist), and app settings all have 1:1 tools.
+Notable ones:
 
 | Tool | Input | Notes |
 |---|---|---|
@@ -65,6 +67,19 @@ programme (Gantt) versions/tasks/dependencies all have 1:1 tools. Notable ones:
 | `bulk_update_programme_tasks` | `{ updates: [{ id, task }] }` | Batch reorder/edit; returns `{"success":true}`. |
 | `add_task_dependency` | `{ task_id, depends_on_id, lag_days, dependency_type }` | `dependency_type` is one of `FS \| SS \| FF \| SF`. |
 | `export_programme_to_excel` | `{ version_id }` | Exports a version as a Gantt-style Excel grid (coloured bar cells over a date axis) to `~/Desktop/{job_number}_{version_name}_Programme.xlsx`. Returns the file path. Reuses `VersionIdArg`. |
+| `set_swms_tasks` | `{ swms_id, task_ids }` | Replaces the full set of library tasks selected on a SWMS. |
+| `export_swms` | `{ id }` | Fills the SWMS Word template and saves the PDF into the job's Dropbox `SWMS/` folder (Desktop fallback). Requires LibreOffice + one app launch (template install). |
+| `save_swms_review` | `{ subcontractor_swms_id, outcome, reviewed_by, items }` | Snapshots checklist results; `outcome` is `approved \| rejected`; each item is `{ item_text, result: pass\|fail\|na, notes }`. |
+| `resolve_job_folder` | `{ job_id }` | Returns the job's Dropbox project folder, matched by job number under the configured roots. |
+| `update_job_emergency_info` | `{ id, muster_point, fire_extinguishers, spill_kit, first_aid_kit, radio_channel, emergency_phone }` | Sets a job's Emergency Response Preparedness — job-specific, applied to every SWMS exported for that job from then on (not a per-SWMS field). |
+| `get_setting` / `set_setting` / `list_settings` | `{ key }` / `{ key, value }` | App-wide key/value settings (e.g. `dropbox_current_root`, `dropbox_completed_root`). |
+
+**SWMS exclusions:** `pick_and_store_subcontractor_swms` (interactive file picker),
+`open_path`, and `open_swms_request_email` (open desktop apps) need the user's desktop
+session and are app-only — no tools for them.
+
+**PO exclusions:** `send_po_email` opens Outlook via AppleScript and needs the user's
+desktop session — app-only, no tool for it.
 
 ## Maintaining it
 

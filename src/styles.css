@@ -66,6 +66,11 @@ tbody tr.clickable { cursor: pointer; }
 .badge-issued { background: #eff6ff; color: #1d4ed8; }
 .badge-partially_received { background: #fff7ed; color: #c2410c; }
 .badge-received { background: #f0fdf4; color: #15803d; }
+.badge-finalised { background: #f0fdf4; color: #15803d; }
+.badge-requested { background: #eff6ff; color: #1d4ed8; }
+.badge-under_review { background: #fff7ed; color: #c2410c; }
+.badge-approved { background: #f0fdf4; color: #15803d; }
+.badge-rejected { background: #fef2f2; color: #b91c1c; }
 
 /* Buttons */
 .btn { display: inline-flex; align-items: center; gap: 6px; border: none; border-radius: var(--radius); padding: 8px 16px; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 0.15s; }
@@ -75,6 +80,8 @@ tbody tr.clickable { cursor: pointer; }
 .btn-secondary:hover { background: #f8fafc; }
 .btn-danger { background: #ef4444; color: white; }
 .btn-danger:hover { background: #dc2626; }
+.btn-success { background: #22c55e; color: white; }
+.btn-success:hover { background: #16a34a; }
 .btn-ghost { background: transparent; color: var(--text-secondary); padding: 6px 10px; }
 .btn-ghost:hover { background: #f1f5f9; color: var(--text-primary); }
 .btn-sm { padding: 5px 10px; font-size: 13px; }

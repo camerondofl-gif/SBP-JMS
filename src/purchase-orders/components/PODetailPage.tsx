@@ -7,6 +7,7 @@ import { useSuppliers } from '@/suppliers/hooks/useSuppliers';
 import { useEditableRows, lineItemToRow } from '../hooks/useEditableRows';
 import { useLineItemHistory } from '../hooks/useLineItemHistory';
 import { usePOExport } from '../hooks/usePOExport';
+import { usePOSend } from '../hooks/usePOSend';
 import { useRecentlyVisited } from '@/dashboard/hooks/useRecentlyVisited';
 import { JobContextBanner } from '@/shared/components/JobContextBanner';
 import { StatusBadge } from '@/shared/components/StatusBadge';
@@ -35,6 +36,15 @@ function PencilIcon() {
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
       <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <line x1="22" y1="2" x2="11" y2="13" />
+      <polygon points="22 2 15 22 11 13 2 9 22 2" />
     </svg>
   );
 }
@@ -70,6 +80,13 @@ export function PODetailPage() {
 
   // PDF export
   const { exportPO, exporting, exportResult, exportError, clearExport } = usePOExport();
+  const { sendPO, sending, sendError, clearSendError } = usePOSend();
+
+  const handleSendPO = async () => {
+    if (!po) return;
+    const ok = await sendPO(po);
+    if (ok) await refetch();
+  };
 
   // Xero-style editable rows state
   const {
@@ -619,6 +636,15 @@ export function PODetailPage() {
       <div className="page-header">
         <h1 className="page-title">{po.poNumber}</h1>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {canEdit && (
+            <button
+              className="btn btn-success"
+              onClick={() => { void handleSendPO(); }}
+              disabled={sending}
+            >
+              <SendIcon /> {sending ? 'Sending…' : po.status === 'draft' ? 'Send Purchase Order' : 'Resend Purchase Order'}
+            </button>
+          )}
           <button
             className="btn btn-secondary"
             onClick={() => { void exportPO(poIdNum); }}
@@ -700,6 +726,31 @@ export function PODetailPage() {
           <span>{exportError}</span>
           <button
             onClick={clearExport}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#92400e', fontSize: 16, lineHeight: 1 }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {sendError && (
+        <div
+          style={{
+            margin: '0 32px',
+            padding: '8px 12px',
+            background: '#fefce8',
+            border: '1px solid #fde68a',
+            borderRadius: 6,
+            fontSize: 13,
+            color: '#92400e',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <span>{sendError}</span>
+          <button
+            onClick={clearSendError}
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#92400e', fontSize: 16, lineHeight: 1 }}
           >
             ×

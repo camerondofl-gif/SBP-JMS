@@ -170,11 +170,16 @@ pub fn save_programme_export(bytes: Vec<u8>, file_name: String) -> Result<String
 /// Read the default template from the path the app copies it to on first launch.
 /// The MCP server has no `AppHandle` so it reads from the known filesystem path.
 pub fn read_mcp_template() -> Result<Vec<u8>, String> {
+    read_mcp_template_named("SBP Purchase Order Template.docx")
+}
+
+/// Read any bundled template by name from the app-data templates dir.
+pub fn read_mcp_template_named(name: &str) -> Result<Vec<u8>, String> {
     let home = std::env::var("HOME")
         .map_err(|_| "HOME environment variable not set".to_string())?;
     let path = std::path::Path::new(&home)
         .join("Library/Application Support/com.sbp.jms/templates")
-        .join("SBP Purchase Order Template.docx");
+        .join(name);
     std::fs::read(&path).map_err(|e| {
         format!(
             "Template not found at {:?} — launch the SBP JMS app once first to install it. ({})",
@@ -197,6 +202,20 @@ pub fn read_mcp_template() -> Result<Vec<u8>, String> {
 pub fn fill_docx_template(
     template_bytes: Vec<u8>,
     data: &PoExportData,
+) -> Result<Vec<u8>, String> {
+    let fields = build_fields(data);
+    fill_docx_generic(template_bytes, &fields, |xml| {
+        expand_line_items_loop(xml, &data.line_items)
+    })
+}
+
+/// Generic `.docx` fill: runs the shared XML cleanup on every relevant part,
+/// applies `expand_doc` to word/document.xml (for `{{#Loop}}` row expansion),
+/// then substitutes the `{{Field}}` map. Shared by the PO and SWMS exports.
+fn fill_docx_generic(
+    template_bytes: Vec<u8>,
+    fields: &HashMap<String, String>,
+    expand_doc: impl Fn(&str) -> Result<String, String>,
 ) -> Result<Vec<u8>, String> {
     use std::io::Cursor;
 
@@ -226,13 +245,16 @@ pub fn fill_docx_template(
             if should_transform_xml(name) {
                 let xml = String::from_utf8_lossy(bytes).into_owned();
                 let xml = remove_proof_errs(&xml);
+                // Consolidate split {{tag}} runs BEFORE loop expansion: expanded
+                // rows may legitimately contain multiple <w:t> segments (e.g.
+                // <w:br/> line breaks) that a later consolidation would destroy.
+                let xml = consolidate_runs(&xml);
                 let xml = if name == "word/document.xml" {
-                    expand_line_items_loop(&xml, &data.line_items)?
+                    expand_doc(&xml)?
                 } else {
                     xml
                 };
-                let xml = consolidate_runs(&xml);
-                let xml = replace_fields(&xml, data);
+                let xml = replace_field_map(&xml, fields);
                 writer.write_all(xml.as_bytes()).map_err(|e| e.to_string())?;
             } else {
                 writer.write_all(bytes).map_err(|e| e.to_string())?;
@@ -262,26 +284,124 @@ pub fn convert_docx_bytes_to_pdf(
     } else {
         format!("PO{} - {}", numeric, supplier_name)
     };
-    let docx_path = desktop.join(format!("{}.docx", file_stem));
-    let pdf_path = desktop.join(format!("{}.pdf", file_stem));
+    convert_docx_in_dir(filled_bytes, &desktop, &file_stem)
+}
+
+/// Escape a value for embedding in a double-quoted AppleScript string literal.
+/// AppleScript only recognises `\"` and `\\` as escapes; literal newlines
+/// inside the quotes are fine and are how multi-line email bodies are built.
+fn escape_applescript_string(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Fill the PO template, convert to PDF in the system temp dir (not opened —
+/// it's for the email attachment, not a Finder preview), then drive Outlook
+/// via AppleScript to create a message with the PDF attached and display it
+/// (not send) for the user to review. Requires the supplier to have an email
+/// on file.
+#[tauri::command]
+pub fn send_po_email(po_id: i64, app: tauri::AppHandle) -> Result<(), String> {
+    let data = get_po_export_data(po_id)?;
+    if data.contact_email.is_empty() {
+        return Err("This supplier has no email address on file.".to_string());
+    }
+
+    let template_bytes =
+        get_template_bytes(app, "SBP Purchase Order Template.docx".to_string())?;
+    let filled = fill_docx_template(template_bytes, &data)?;
+
+    let numeric = data.po_number.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let numeric = if numeric.is_empty() { data.po_number.as_str() } else { numeric };
+    let file_stem = if data.supplier_name.is_empty() {
+        format!("PO{}", numeric)
+    } else {
+        format!("PO{} - {}", numeric, data.supplier_name)
+    };
+    let pdf_path =
+        convert_docx_in_dir_opt(filled, &std::env::temp_dir(), &file_stem, false)?;
+
+    let subject = format!("{} - {} Purchase Order {}", data.job_number, data.job_name, data.po_number);
+    let greeting = if data.contact_name.is_empty() {
+        "Hi,".to_string()
+    } else {
+        format!("Hi {},", data.contact_name)
+    };
+    let body = format!(
+        "{}\n\nPlease find attached Purchase Order {} for {} ({}).\n\nCould you please issue your Safe Work Method Statement (SWMS) for this scope of works at your earliest convenience.\n\nThanks,",
+        greeting, data.po_number, data.job_name, data.job_number
+    );
+
+    let script = format!(
+        "tell application \"Microsoft Outlook\"\n\
+         \tset newMessage to make new outgoing message with properties {{subject:\"{subject}\", plain text content:\"{body}\"}}\n\
+         \ttell newMessage\n\
+         \t\tmake new recipient at end of to recipients with properties {{email address:{{address:\"{email}\"}}}}\n\
+         \t\tmake new attachment at end of attachments with properties {{file:(POSIX file \"{path}\")}}\n\
+         \tend tell\n\
+         \topen newMessage\n\
+         end tell",
+        subject = escape_applescript_string(&subject),
+        body = escape_applescript_string(&body),
+        email = escape_applescript_string(&data.contact_email),
+        path = pdf_path,
+    );
+
+    let output = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| format!("Failed to launch Outlook automation: {}", e))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Outlook automation failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Write filled `.docx` bytes into `out_dir`, convert to PDF via LibreOffice,
+/// and return the PDF path. If `open_result` is true, opens the PDF (or the
+/// `.docx` as a fallback on conversion failure) — used by user-facing exports.
+/// Email attachment flows pass `false` since the file is meant for Outlook,
+/// not a Finder preview window.
+pub fn convert_docx_in_dir(
+    filled_bytes: Vec<u8>,
+    out_dir: &std::path::Path,
+    file_stem: &str,
+) -> Result<String, String> {
+    convert_docx_in_dir_opt(filled_bytes, out_dir, file_stem, true)
+}
+
+fn convert_docx_in_dir_opt(
+    filled_bytes: Vec<u8>,
+    out_dir: &std::path::Path,
+    file_stem: &str,
+    open_result: bool,
+) -> Result<String, String> {
+    let docx_path = out_dir.join(format!("{}.docx", file_stem));
+    let pdf_path = out_dir.join(format!("{}.pdf", file_stem));
 
     std::fs::write(&docx_path, &filled_bytes)
         .map_err(|e| format!("Failed to write docx: {}", e))?;
 
-    match convert_via_soffice(&docx_path, &desktop, &pdf_path) {
+    match convert_via_soffice(&docx_path, out_dir, &pdf_path) {
         Ok(()) => {
             std::fs::remove_file(&docx_path).ok();
-            std::process::Command::new("open")
-                .arg(&pdf_path)
-                .spawn()
-                .ok();
+            if open_result {
+                std::process::Command::new("open")
+                    .arg(&pdf_path)
+                    .spawn()
+                    .ok();
+            }
             Ok(pdf_path.to_string_lossy().into_owned())
         }
         Err(reason) => {
-            std::process::Command::new("open")
-                .arg(&docx_path)
-                .spawn()
-                .ok();
+            if open_result {
+                std::process::Command::new("open")
+                    .arg(&docx_path)
+                    .spawn()
+                    .ok();
+            }
             Err(format!(
                 "PDF conversion failed ({}). Opened {} — use File → Save as PDF.",
                 reason,
@@ -289,6 +409,354 @@ pub fn convert_docx_bytes_to_pdf(
             ))
         }
     }
+}
+
+// ---- SWMS export --------------------------------------------------------------
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SwmsExportData {
+    pub title: String,
+    pub activity_description: String,
+    pub prepared_by: String,
+    pub swms_date: String,
+    pub contact_name: String,
+    pub contact_position: String,
+    pub contact_phone: String,
+    pub muster_point: String,
+    pub fire_extinguishers: String,
+    pub spill_kit: String,
+    pub first_aid_kit: String,
+    pub radio_channel: String,
+    pub emergency_phone: String,
+    pub job_name: String,
+    pub job_number: String,
+    pub job_address: String,
+    pub tasks: Vec<SwmsTaskExportRow>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SwmsTaskExportRow {
+    pub task_name: String,
+    pub hazards: String,
+    pub controls: String,
+    pub initial_risk: String,
+    pub risk_level: String,
+}
+
+/// Fetch all data needed to fill the SWMS export template.
+#[tauri::command]
+pub fn get_swms_export_data(swms_id: i64) -> Result<SwmsExportData, String> {
+    with_db(|conn| {
+        let header = conn.query_row(
+            "SELECT s.title,
+                    COALESCE(s.activity_description, ''),
+                    COALESCE(s.prepared_by, ''),
+                    COALESCE(s.swms_date, ''),
+                    COALESCE(s.contact_name, ''),
+                    COALESCE(s.contact_position, ''),
+                    COALESCE(s.contact_phone, ''),
+                    COALESCE(j.muster_point, ''),
+                    COALESCE(j.fire_extinguishers, ''),
+                    COALESCE(j.spill_kit, ''),
+                    COALESCE(j.first_aid_kit, ''),
+                    COALESCE(j.radio_channel, ''),
+                    COALESCE(j.emergency_phone, ''),
+                    j.name, j.job_number, COALESCE(j.address, '')
+             FROM swms s
+             JOIN jobs j ON j.id = s.job_id
+             WHERE s.id = ?1",
+            params![swms_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, String>(12)?,
+                    row.get::<_, String>(13)?,
+                    row.get::<_, String>(14)?,
+                    row.get::<_, String>(15)?,
+                ))
+            },
+        )?;
+
+        // One export row per selected task; hazards/controls joined as numbered lines.
+        let mut stmt = conn.prepare(
+            "SELECT t.id, t.name FROM swms_tasks t
+             JOIN swms_selected_tasks st ON st.task_id = t.id
+             WHERE st.swms_id = ?1
+             ORDER BY t.sort_order, t.id",
+        )?;
+        let selected: Vec<(i64, String)> = stmt
+            .query_map(params![swms_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let mut item_stmt = conn.prepare(
+            "SELECT hazard, control_measure,
+                    COALESCE(risk_level, ''), COALESCE(residual_risk_score, ''),
+                    COALESCE(initial_risk_level, ''), COALESCE(initial_risk_score, '')
+             FROM swms_task_items WHERE task_id = ?1 ORDER BY sort_order, id",
+        )?;
+
+        let mut tasks = Vec::with_capacity(selected.len());
+        for (task_id, task_name) in selected {
+            let items: Vec<(String, String, String, String, String, String)> = item_stmt
+                .query_map(params![task_id], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            let numbered = |f: &dyn Fn(&(String, String, String, String, String, String)) -> String| {
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, it)| format!("{}. {}", i + 1, f(it)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let hazards = numbered(&|it| it.0.clone());
+            let controls = numbered(&|it| it.1.clone());
+            // Highest risk of any item, shown once per task row, formatted as
+            // "LEVEL (score)" — using the score from the item that has the
+            // highest level (not just any item's score).
+            let highest = |level: &dyn Fn(&(String, String, String, String, String, String)) -> &String,
+                            score: &dyn Fn(&(String, String, String, String, String, String)) -> &String| {
+                ["extreme", "high", "medium", "low"]
+                    .iter()
+                    .find_map(|lvl| {
+                        items.iter().find(|it| level(it).eq_ignore_ascii_case(lvl)).map(|it| {
+                            let s = score(it);
+                            if s.is_empty() {
+                                lvl.to_uppercase()
+                            } else {
+                                format!("{} ({})", lvl.to_uppercase(), s)
+                            }
+                        })
+                    })
+                    .unwrap_or_default()
+            };
+            let risk_level = highest(&|it| &it.2, &|it| &it.3);
+            let initial_risk = highest(&|it| &it.4, &|it| &it.5);
+
+            tasks.push(SwmsTaskExportRow {
+                task_name,
+                hazards,
+                controls,
+                initial_risk,
+                risk_level,
+            });
+        }
+
+        Ok(SwmsExportData {
+            title: header.0,
+            activity_description: header.1,
+            prepared_by: header.2,
+            swms_date: fmt_date_au(&header.3),
+            contact_name: header.4,
+            contact_position: header.5,
+            contact_phone: header.6,
+            muster_point: header.7,
+            fire_extinguishers: header.8,
+            spill_kit: header.9,
+            first_aid_kit: header.10,
+            radio_channel: header.11,
+            emergency_phone: header.12,
+            job_name: header.13,
+            job_number: header.14,
+            job_address: header.15,
+            tasks,
+        })
+    })
+}
+
+fn build_swms_fields(data: &SwmsExportData) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    m.insert("Title".to_string(), data.title.clone());
+    m.insert(
+        "ActivityDescription".to_string(),
+        data.activity_description.clone(),
+    );
+    m.insert("PreparedBy".to_string(), data.prepared_by.clone());
+    m.insert("Date".to_string(), data.swms_date.clone());
+    m.insert("ContactName".to_string(), data.contact_name.clone());
+    m.insert("ContactPosition".to_string(), data.contact_position.clone());
+    m.insert("ContactPhone".to_string(), data.contact_phone.clone());
+    m.insert("MusterPoint".to_string(), data.muster_point.clone());
+    m.insert("FireExtinguishers".to_string(), data.fire_extinguishers.clone());
+    m.insert("SpillKit".to_string(), data.spill_kit.clone());
+    m.insert("FirstAidKit".to_string(), data.first_aid_kit.clone());
+    m.insert("RadioChannel".to_string(), data.radio_channel.clone());
+    m.insert("EmergencyPhone".to_string(), data.emergency_phone.clone());
+    m.insert("JobName".to_string(), data.job_name.clone());
+    m.insert("JobNo".to_string(), data.job_number.clone());
+    m.insert("JobAddress".to_string(), data.job_address.clone());
+    m
+}
+
+/// Fill the SWMS `.docx` template. `{{#Tasks}}…{{/Tasks}}` marks the main hazard
+/// table row repeated once per selected task; `{{#TaskIndex}}…{{/TaskIndex}}`
+/// marks the table-of-contents row repeated the same way.
+pub fn fill_swms_template(
+    template_bytes: Vec<u8>,
+    data: &SwmsExportData,
+) -> Result<Vec<u8>, String> {
+    let fields = build_swms_fields(data);
+    fill_docx_generic(template_bytes, &fields, |xml| {
+        let xml = expand_row_loop(xml, "#Tasks", "/Tasks", &data.tasks, |row, task, _i| {
+            let mut r = row.to_string();
+            r = r.replace("{{#Tasks}}", "");
+            r = r.replace("{{/Tasks}}", "");
+            r = r.replace("{{TaskName}}", &xml_escape(&task.task_name));
+            r = r.replace("{{Hazards}}", &multiline_to_breaks(&task.hazards));
+            r = r.replace("{{Controls}}", &multiline_to_breaks(&task.controls));
+            r = r.replace("{{InitialRisk}}", &xml_escape(&task.initial_risk));
+            r = r.replace("{{RiskLevel}}", &xml_escape(&task.risk_level));
+            r
+        })?;
+        expand_row_loop(
+            &xml,
+            "#TaskIndex",
+            "/TaskIndex",
+            &data.tasks,
+            |row, task, i| {
+                let mut r = row.to_string();
+                r = r.replace("{{#TaskIndex}}", "");
+                r = r.replace("{{/TaskIndex}}", "");
+                r = r.replace("{{TaskNo}}", &(i + 1).to_string());
+                r = r.replace("{{TaskName}}", &xml_escape(&task.task_name));
+                r
+            },
+        )
+    })
+}
+
+/// Find the `<w:tr>` row whose text contains `open_marker` (e.g. `#Tasks`) and
+/// clone it once per item, applying `substitute` to each clone. `close_marker`
+/// is unused for the search (both markers may live in the same row) but is
+/// kept as a parameter to make call sites self-documenting.
+fn expand_row_loop<T>(
+    xml: &str,
+    open_marker: &str,
+    _close_marker: &str,
+    items: &[T],
+    substitute: impl Fn(&str, &T, usize) -> String,
+) -> Result<String, String> {
+    let mut pos = 0;
+    while pos < xml.len() {
+        let rel = xml[pos..].find("<w:tr ").or_else(|| xml[pos..].find("<w:tr>"));
+        let Some(tr_rel) = rel else { break };
+        let tr_start = pos + tr_rel;
+
+        let after_open = tr_start + 5;
+        let Some(end_rel) = xml[after_open..].find("</w:tr>") else { break };
+        let tr_end = after_open + end_rel + 7;
+
+        let row = &xml[tr_start..tr_end];
+        if extract_all_text(row).contains(open_marker) {
+            let clean_row = consolidate_runs(&remove_proof_errs(row));
+
+            let mut expanded = String::new();
+            for (i, item) in items.iter().enumerate() {
+                expanded.push_str(&substitute(&clean_row, item, i));
+            }
+
+            return Ok(format!(
+                "{}{}{}",
+                &xml[..tr_start],
+                expanded,
+                &xml[tr_end..]
+            ));
+        }
+
+        pos = tr_start + 1;
+    }
+    Ok(xml.to_string())
+}
+
+/// Escape a value and convert newlines to Word line breaks (`<w:br/>`) so
+/// numbered hazard/control lists render one per line inside a table cell.
+fn multiline_to_breaks(s: &str) -> String {
+    s.split('\n')
+        .map(xml_escape)
+        .collect::<Vec<_>>()
+        .join("</w:t><w:br/><w:t xml:space=\"preserve\">")
+}
+
+/// Fill the SWMS template and save the PDF into the job's Dropbox folder under
+/// `SWMS/` (falling back to the Desktop when the folder can't be resolved).
+/// Persists `swms.pdf_path` and returns the PDF path.
+#[tauri::command]
+pub fn export_swms_to_pdf(swms_id: i64, app: tauri::AppHandle) -> Result<String, String> {
+    let template_bytes = get_template_bytes(app, "SBP SWMS Template.docx".to_string())?;
+    export_swms_pdf_with_template(swms_id, template_bytes)
+}
+
+/// Shared SWMS export body (also called by the MCP `export_swms` tool, which
+/// reads the template from the app-data dir instead of an AppHandle).
+pub fn export_swms_pdf_with_template(
+    swms_id: i64,
+    template_bytes: Vec<u8>,
+) -> Result<String, String> {
+    let data = get_swms_export_data(swms_id)?;
+    let filled = fill_swms_template(template_bytes, &data)?;
+
+    // Prefer the job's Dropbox SWMS folder; fall back to the Desktop.
+    let roots: Vec<String> = with_db(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT value FROM app_settings WHERE key IN ('dropbox_current_root', 'dropbox_completed_root')
+             ORDER BY key = 'dropbox_current_root' DESC",
+        )?;
+        let roots = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(roots)
+    })?;
+    let out_dir = match crate::paths::find_job_folder(&roots, &data.job_number) {
+        Ok(folder) => {
+            let dir = std::path::Path::new(&folder)
+                .join("3. Site File")
+                .join("5. SWMS-OHSE");
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("Failed to create {}: {}", dir.display(), e))?;
+            dir
+        }
+        Err(_) => desktop_dir()?,
+    };
+
+    let safe_title: String = data
+        .title
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c })
+        .collect();
+    let file_stem = format!("SWMS - {} - {}", data.job_number, safe_title);
+    let pdf_path = convert_docx_in_dir(filled, &out_dir, &file_stem)?;
+
+    with_db(|conn| {
+        conn.execute(
+            "UPDATE swms SET pdf_path = ?1, status = 'finalised', updated_at = datetime('now') WHERE id = ?2",
+            params![pdf_path, swms_id],
+        )?;
+        Ok(())
+    })?;
+
+    Ok(pdf_path)
 }
 
 // ---- Internal helpers -------------------------------------------------------
@@ -723,10 +1191,103 @@ fn flush_run(
 }
 
 /// Replace `{{Field}}` placeholders with their escaped values.
-fn replace_fields(xml: &str, data: &PoExportData) -> String {
+fn replace_field_map(xml: &str, fields: &HashMap<String, String>) -> String {
     let mut result = xml.to_string();
-    for (key, value) in build_fields(data) {
-        result = result.replace(&format!("{{{{{}}}}}", key), &xml_escape(&value));
+    for (key, value) in fields {
+        result = result.replace(&format!("{{{{{}}}}}", key), &xml_escape(value));
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fill the bundled SWMS template end-to-end and check every placeholder
+    /// was substituted (including the repeated {{#Tasks}} row).
+    #[test]
+    fn swms_template_fills_completely() {
+        let template =
+            include_bytes!("../../resources/templates/SBP SWMS Template.docx").to_vec();
+        let data = SwmsExportData {
+            title: "Roof framing works".to_string(),
+            activity_description: "Frame & <brace> the roof".to_string(),
+            prepared_by: "C. O'Flaherty".to_string(),
+            swms_date: "12/07/2026".to_string(),
+            contact_name: "Jane Smith".to_string(),
+            contact_position: "Site Manager".to_string(),
+            contact_phone: "0400 000 000".to_string(),
+            muster_point: "Site entrance".to_string(),
+            fire_extinguishers: "Site shed".to_string(),
+            spill_kit: "Site shed".to_string(),
+            first_aid_kit: "Site office".to_string(),
+            radio_channel: "Channel 3".to_string(),
+            emergency_phone: "000".to_string(),
+            job_name: "Smith Residence".to_string(),
+            job_number: "500".to_string(),
+            job_address: "1 Example St".to_string(),
+            tasks: vec![
+                SwmsTaskExportRow {
+                    task_name: "Working at Heights".to_string(),
+                    hazards: "1. Falls\n2. Falling objects".to_string(),
+                    controls: "1. Guardrails\n2. Exclusion zones".to_string(),
+                    initial_risk: "HIGH".to_string(),
+                    risk_level: "MEDIUM".to_string(),
+                },
+                SwmsTaskExportRow {
+                    task_name: "Manual Handling".to_string(),
+                    hazards: "1. Strains".to_string(),
+                    controls: "1. Team lifts".to_string(),
+                    initial_risk: "MEDIUM".to_string(),
+                    risk_level: "LOW".to_string(),
+                },
+            ],
+        };
+
+        let filled = fill_swms_template(template, &data).expect("fill should succeed");
+
+        // Unzip word/document.xml from the result
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(filled)).expect("valid zip");
+        let mut doc = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("word/document.xml").expect("document.xml"),
+            &mut doc,
+        )
+        .expect("readable xml");
+
+        // All fields substituted (with XML escaping applied). The real SBP
+        // template only maps Title/Site(JobName)/Date/PreparedBy/Contact* header
+        // fields plus the task table and TOC — it has no ActivityDescription/
+        // JobNo/JobAddress placeholders, so those fields in SwmsExportData are
+        // unused here.
+        assert!(doc.contains("Roof framing works"));
+        assert!(doc.contains("Smith Residence"));
+        assert!(doc.contains("C. O&apos;Flaherty") || doc.contains("C. O'Flaherty"));
+        assert!(doc.contains("Jane Smith"));
+        assert!(doc.contains("Site Manager"));
+        assert!(doc.contains("0400 000 000"));
+        assert!(doc.contains("Site entrance"));
+        assert!(doc.contains("Channel 3"));
+        // Both task rows expanded in the main table
+        assert!(doc.contains("Working at Heights"));
+        assert!(doc.contains("Manual Handling"));
+        assert!(doc.contains("Guardrails"));
+        // Table of contents expanded with numbered task names too (twice each:
+        // once in the TOC, once in the main table)
+        assert_eq!(doc.matches("Working at Heights").count(), 2);
+        assert_eq!(doc.matches("Manual Handling").count(), 2);
+        // Multi-line values became Word line breaks
+        assert!(doc.contains("<w:br/>"));
+        // No placeholder or loop marker left behind
+        assert!(!doc.contains("{{"), "unsubstituted placeholder remains");
+        assert!(!doc.contains("#Tasks"));
+        assert!(!doc.contains("#TaskIndex"));
+    }
+
+    #[test]
+    fn applescript_escaping_handles_quotes_and_backslashes() {
+        assert_eq!(escape_applescript_string(r#"Say "hi""#), r#"Say \"hi\""#);
+        assert_eq!(escape_applescript_string(r"C:\path"), r"C:\\path");
+    }
 }

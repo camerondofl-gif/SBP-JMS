@@ -92,6 +92,14 @@ impl SbpServer {
         run_unit(commands::jobs::delete_job(a.id))
     }
 
+    #[tool(description = "Set a job's Emergency Response Preparedness details (muster point, fire extinguishers, spill kit, first aid kit, radio channel, emergency phone). This is job-specific — it applies to every SWMS created for the job from then on, not a one-off per-SWMS override.")]
+    async fn update_job_emergency_info(
+        &self,
+        Parameters(a): Parameters<UpdateJobEmergencyInfoArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::jobs::update_job_emergency_info(a.id, a.fields.into()))
+    }
+
     // --- Dashboard ---------------------------------------------------------------
 
     #[tool(description = "Get dashboard KPIs: active job count, open PO count, and PO spend this month.")]
@@ -221,6 +229,8 @@ impl SbpServer {
     }
 
     // --- Purchase orders & line items -------------------------------------------
+    // Excluded on purpose: send_po_email opens Outlook via AppleScript and needs
+    // the user's desktop session, so it stays app-only.
 
     #[tool(description = "List purchase orders for a job (includes computed total_amount).")]
     async fn list_purchase_orders(
@@ -563,6 +573,272 @@ impl SbpServer {
     ) -> Result<CallToolResult, McpError> {
         run(commands::excel_export::export_programme_to_excel(a.version_id))
     }
+
+    // --- SWMS ---------------------------------------------------------------------
+    // Excluded on purpose: pick_and_store_subcontractor_swms (interactive file
+    // picker), open_path, and open_swms_request_email (open desktop apps) need the
+    // user's desktop session and stay app-only.
+
+    #[tool(description = "List SWMS (Safe Work Method Statements) for a job, newest first.")]
+    async fn list_swms(
+        &self,
+        Parameters(a): Parameters<JobIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::list_swms(a.job_id))
+    }
+
+    #[tool(description = "Get a SWMS by id.")]
+    async fn get_swms(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::get_swms(a.id))
+    }
+
+    #[tool(description = "Create a SWMS for a job. Select its tasks with set_swms_tasks.")]
+    async fn create_swms(
+        &self,
+        Parameters(a): Parameters<NewSwmsArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::create_swms(a.into()))
+    }
+
+    #[tool(description = "Update a SWMS by id.")]
+    async fn update_swms(
+        &self,
+        Parameters(a): Parameters<UpdateSwmsArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::update_swms(a.id, a.fields.into()))
+    }
+
+    #[tool(description = "Delete a SWMS by id.")]
+    async fn delete_swms(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run_unit(commands::swms::delete_swms(a.id))
+    }
+
+    #[tool(
+        description = "Replace the set of library tasks selected on a SWMS (hazards/controls come from the library)."
+    )]
+    async fn set_swms_tasks(
+        &self,
+        Parameters(a): Parameters<SetSwmsTasksArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run_unit(commands::swms::set_swms_tasks(a.swms_id, a.task_ids))
+    }
+
+    #[tool(description = "List the tasks selected on a SWMS, each with its hazards and control measures.")]
+    async fn list_swms_tasks(
+        &self,
+        Parameters(a): Parameters<SwmsIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::list_swms_tasks(a.swms_id))
+    }
+
+    #[tool(
+        description = "Export a SWMS to PDF using the SWMS Word template. Saves into the job's \
+        Dropbox SWMS folder (or ~/Desktop as fallback), opens it, and returns the path. \
+        Requires the app to have been launched once (template install) and LibreOffice."
+    )]
+    async fn export_swms(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        let template =
+            match commands::export::read_mcp_template_named("SBP SWMS Template.docx") {
+                Ok(b) => b,
+                Err(e) => return Ok(CallToolResult::error(vec![Content::text(e)])),
+            };
+        run(commands::export::export_swms_pdf_with_template(a.id, template))
+    }
+
+    // --- SWMS task library ----------------------------------------------------------
+
+    #[tool(description = "List the SWMS task library: predefined tasks with hazards and control measures.")]
+    async fn list_swms_task_library(&self) -> Result<CallToolResult, McpError> {
+        run(commands::swms::list_swms_task_library())
+    }
+
+    #[tool(description = "Create a task in the SWMS task library.")]
+    async fn create_swms_task(
+        &self,
+        Parameters(a): Parameters<NewSwmsTaskArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::create_swms_task(a.into()))
+    }
+
+    #[tool(description = "Update a SWMS library task by id.")]
+    async fn update_swms_task(
+        &self,
+        Parameters(a): Parameters<UpdateSwmsTaskArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::update_swms_task(a.id, a.fields.into()))
+    }
+
+    #[tool(description = "Delete a SWMS library task by id (cascades to its hazards/controls).")]
+    async fn delete_swms_task(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run_unit(commands::swms::delete_swms_task(a.id))
+    }
+
+    #[tool(description = "Add a hazard + control measure pair to a SWMS library task.")]
+    async fn create_swms_task_item(
+        &self,
+        Parameters(a): Parameters<NewSwmsTaskItemArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::create_swms_task_item(a.into()))
+    }
+
+    #[tool(description = "Update a SWMS task hazard/control item by id.")]
+    async fn update_swms_task_item(
+        &self,
+        Parameters(a): Parameters<UpdateSwmsTaskItemArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::update_swms_task_item(a.id, a.fields.into()))
+    }
+
+    #[tool(description = "Delete a SWMS task hazard/control item by id.")]
+    async fn delete_swms_task_item(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run_unit(commands::swms::delete_swms_task_item(a.id))
+    }
+
+    // --- Subcontractor SWMS -----------------------------------------------------------
+
+    #[tool(description = "List subcontractor SWMS records tracked for a job.")]
+    async fn list_subcontractor_swms(
+        &self,
+        Parameters(a): Parameters<JobIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::list_subcontractor_swms(a.job_id))
+    }
+
+    #[tool(description = "Get a subcontractor SWMS record by id.")]
+    async fn get_subcontractor_swms(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::get_subcontractor_swms(a.id))
+    }
+
+    #[tool(description = "Create a subcontractor SWMS tracking record for a job.")]
+    async fn create_subcontractor_swms(
+        &self,
+        Parameters(a): Parameters<NewSubcontractorSwmsArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::create_subcontractor_swms(a.into()))
+    }
+
+    #[tool(description = "Update a subcontractor SWMS record by id.")]
+    async fn update_subcontractor_swms(
+        &self,
+        Parameters(a): Parameters<UpdateSubcontractorSwmsArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::update_subcontractor_swms(a.id, a.fields.into()))
+    }
+
+    #[tool(description = "Delete a subcontractor SWMS record by id (and its review snapshot).")]
+    async fn delete_subcontractor_swms(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run_unit(commands::swms::delete_subcontractor_swms(a.id))
+    }
+
+    // --- SWMS review checklist ----------------------------------------------------------
+
+    #[tool(description = "List the global SWMS review checklist template items.")]
+    async fn list_swms_checklist_items(&self) -> Result<CallToolResult, McpError> {
+        run(commands::swms::list_swms_checklist_items())
+    }
+
+    #[tool(description = "Add an item to the SWMS review checklist template.")]
+    async fn create_swms_checklist_item(
+        &self,
+        Parameters(a): Parameters<NewSwmsChecklistItemArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::create_swms_checklist_item(a.into()))
+    }
+
+    #[tool(description = "Update a SWMS review checklist template item by id.")]
+    async fn update_swms_checklist_item(
+        &self,
+        Parameters(a): Parameters<UpdateSwmsChecklistItemArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::update_swms_checklist_item(a.id, a.fields.into()))
+    }
+
+    #[tool(description = "Delete a SWMS review checklist template item by id (past reviews keep their snapshot).")]
+    async fn delete_swms_checklist_item(
+        &self,
+        Parameters(a): Parameters<IdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run_unit(commands::swms::delete_swms_checklist_item(a.id))
+    }
+
+    #[tool(
+        description = "Save a subcontractor SWMS review: snapshots checklist results (pass/fail/na + notes) \
+        and sets the record's status/outcome to approved or rejected."
+    )]
+    async fn save_swms_review(
+        &self,
+        Parameters(a): Parameters<SaveSwmsReviewArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::save_swms_review(
+            a.subcontractor_swms_id,
+            a.outcome,
+            a.reviewed_by,
+            a.items.into_iter().map(Into::into).collect(),
+        ))
+    }
+
+    #[tool(description = "List the snapshotted review items for a subcontractor SWMS.")]
+    async fn list_swms_review_items(
+        &self,
+        Parameters(a): Parameters<SubcontractorSwmsIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::list_swms_review_items(a.subcontractor_swms_id))
+    }
+
+    // --- App settings -------------------------------------------------------------------
+
+    #[tool(description = "List all app settings (e.g. the Dropbox project root paths).")]
+    async fn list_settings(&self) -> Result<CallToolResult, McpError> {
+        run(commands::swms::list_settings())
+    }
+
+    #[tool(description = "Get an app setting value by key (null if unset).")]
+    async fn get_setting(
+        &self,
+        Parameters(a): Parameters<SettingKeyArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::get_setting(a.key))
+    }
+
+    #[tool(description = "Set an app setting (key/value).")]
+    async fn set_setting(
+        &self,
+        Parameters(a): Parameters<SetSettingArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run_unit(commands::swms::set_setting(a.key, a.value))
+    }
+
+    #[tool(
+        description = "Resolve a job's Dropbox project folder path by matching its job number \
+        against the configured current/completed project roots."
+    )]
+    async fn resolve_job_folder(
+        &self,
+        Parameters(a): Parameters<JobIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::swms::resolve_job_folder(a.job_id))
+    }
 }
 
 #[tool_handler]
@@ -579,10 +855,12 @@ impl ServerHandler for SbpServer {
         info.server_info = implementation;
         info.instructions = Some(
             "SBP Job Management System — local construction job data (jobs, budgets, \
-             cost codes, purchase orders, line items, receipts, suppliers, and programme \
-             (Gantt) versions/tasks/dependencies). Tools read and write the same local \
-             SQLite database the desktop app uses. For job spend, prefer \
-             list_cost_codes_by_job (budget vs committed vs actual)."
+             cost codes, purchase orders, line items, receipts, suppliers, programme \
+             (Gantt) versions/tasks/dependencies, and SWMS: company Safe Work Method \
+             Statements built from a task library, subcontractor SWMS tracking, and \
+             review checklists). Tools read and write the same local SQLite database \
+             the desktop app uses. For job spend, prefer list_cost_codes_by_job \
+             (budget vs committed vs actual)."
                 .into(),
         );
         info

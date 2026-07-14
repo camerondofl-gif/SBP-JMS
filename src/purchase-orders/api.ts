@@ -11,6 +11,7 @@ export const purchaseOrdersApi = {
   update: (id: number, po: NewPurchaseOrder): Promise<PurchaseOrder> =>
     invoke("update_purchase_order", { id, po }),
   delete: (id: number): Promise<void> => invoke("delete_purchase_order", { id }),
+  sendEmail: (id: number): Promise<void> => invoke("send_po_email", { poId: id }),
 };
 
 export const lineItemsApi = {
