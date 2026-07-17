@@ -576,8 +576,8 @@ impl SbpServer {
 
     // --- SWMS ---------------------------------------------------------------------
     // Excluded on purpose: pick_and_store_subcontractor_swms (interactive file
-    // picker), open_path, and open_swms_request_email (open desktop apps) need the
-    // user's desktop session and stay app-only.
+    // picker), open_path, open_swms_request_email, and open_swms_bulk_request_email
+    // (open desktop apps) need the user's desktop session and stay app-only.
 
     #[tool(description = "List SWMS (Safe Work Method Statements) for a job, newest first.")]
     async fn list_swms(

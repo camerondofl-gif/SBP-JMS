@@ -875,6 +875,7 @@ pub fn open_swms_bulk_request_email(
     let (url, emailed_ids, skipped) = with_db(|conn| {
         let mut recipients: Vec<String> = Vec::new();
         let mut emailed_ids: Vec<i64> = Vec::new();
+        let mut emailed_names: Vec<String> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
         let mut job_name = String::new();
         let mut job_number = String::new();
@@ -904,6 +905,7 @@ pub fn open_swms_bulk_request_email(
             } else {
                 recipients.push(email);
                 emailed_ids.push(id);
+                emailed_names.push(name);
             }
         }
 
@@ -916,15 +918,22 @@ pub fn open_swms_bulk_request_email(
         } else {
             format!("SWMS required — {} ({})", job_name, job_number)
         };
+        // A single recipient gets a per-contact greeting (matching the
+        // single-request email); more than one recipient gets "Hi all,".
+        let greeting = if emailed_names.len() == 1 {
+            format!("Hi {},", emailed_names[0])
+        } else {
+            "Hi all,".to_string()
+        };
         let body = if follow_up {
             format!(
-                "Hi all,\n\nFollowing up on our SWMS request for the following project — please provide your Safe Work Method Statement (SWMS) before commencing on site if you haven't already:\n\nProject: {} ({})\n\nPlease reply to this email with your current, signed SWMS covering your scope of works.\n\nThanks,",
-                job_name, job_number
+                "{}\n\nFollowing up on our SWMS request for the following project — please provide your Safe Work Method Statement (SWMS) before commencing on site if you haven't already:\n\nProject: {} ({})\n\nPlease reply to this email with your current, signed SWMS covering your scope of works.\n\nThanks,",
+                greeting, job_name, job_number
             )
         } else {
             format!(
-                "Hi all,\n\nPlease provide your Safe Work Method Statement (SWMS) for your works on the following project before commencing on site:\n\nProject: {} ({})\n\nPlease reply to this email with your current, signed SWMS covering your scope of works.\n\nThanks,",
-                job_name, job_number
+                "{}\n\nPlease provide your Safe Work Method Statement (SWMS) for your works on the following project before commencing on site:\n\nProject: {} ({})\n\nPlease reply to this email with your current, signed SWMS covering your scope of works.\n\nThanks,",
+                greeting, job_name, job_number
             )
         };
 

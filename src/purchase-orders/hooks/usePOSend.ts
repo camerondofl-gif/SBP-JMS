@@ -11,14 +11,19 @@ export function usePOSend() {
     setSendError(null);
     try {
       await purchaseOrdersApi.sendEmail(po.id);
-      await purchaseOrdersApi.update(po.id, {
-        jobId: po.jobId,
-        supplierId: po.supplierId,
-        status: 'issued',
-        issuedDate: po.issuedDate,
-        notes: po.notes,
-        supplierInvoiceRef: po.supplierInvoiceRef,
-      });
+      // Only advance draft -> issued. Resending an already-issued PO (e.g. one
+      // that's since moved to partially_received/received) must not regress
+      // its status back to issued.
+      if (po.status === 'draft') {
+        await purchaseOrdersApi.update(po.id, {
+          jobId: po.jobId,
+          supplierId: po.supplierId,
+          status: 'issued',
+          issuedDate: po.issuedDate,
+          notes: po.notes,
+          supplierInvoiceRef: po.supplierInvoiceRef,
+        });
+      }
       return true;
     } catch (err) {
       setSendError(String(err));
