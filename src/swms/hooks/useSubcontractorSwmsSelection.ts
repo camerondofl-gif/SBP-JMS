@@ -5,6 +5,11 @@ import { useState, useCallback, useEffect } from 'react';
 export function useSubcontractorSwmsSelection(ids: number[]) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
+  // Derive a stable string key from ids *content* so the effect only fires when
+  // the id set actually changes — not just when the caller passes a new array
+  // ref (e.g. `subSwms.map(s => s.id)` is a fresh array every render).
+  const idsKey = ids.join(',');
+
   // Drop any selected id that's no longer in the list (e.g. after a delete or refetch).
   useEffect(() => {
     setSelected(prev => {
@@ -12,7 +17,10 @@ export function useSubcontractorSwmsSelection(ids: number[]) {
       const next = new Set([...prev].filter(id => idSet.has(id)));
       return next.size === prev.size ? prev : next;
     });
-  }, [ids]);
+    // idsKey (not ids) is the dep — avoids re-running on every render when the
+    // caller passes a fresh array literal with the same contents.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey]);
 
   const toggle = useCallback((id: number) => {
     setSelected(prev => {
