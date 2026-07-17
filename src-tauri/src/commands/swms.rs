@@ -1,8 +1,8 @@
 use crate::db::connection::with_db;
 use crate::models::swms::{
-    AppSetting, NewSubcontractorSwms, NewSwms, NewSwmsChecklistItem, NewSwmsReviewItem,
-    NewSwmsTask, NewSwmsTaskItem, SubcontractorSwms, Swms, SwmsChecklistItem, SwmsReviewItem,
-    SwmsTask, SwmsTaskItem, SwmsTaskWithItems,
+    AppSetting, BulkSwmsEmailResult, NewSubcontractorSwms, NewSwms, NewSwmsChecklistItem,
+    NewSwmsReviewItem, NewSwmsTask, NewSwmsTaskItem, SubcontractorSwms, Swms, SwmsChecklistItem,
+    SwmsReviewItem, SwmsTask, SwmsTaskItem, SwmsTaskWithItems,
 };
 use rusqlite::{params, Connection, Row};
 
@@ -856,6 +856,110 @@ pub fn open_swms_request_email(sub_id: i64) -> Result<(), String> {
         )?;
         Ok(())
     })
+}
+
+/// Bulk version of `open_swms_request_email`: composes ONE email addressed to
+/// all selected subcontractors (comma-separated recipients), with wording that
+/// differs for an initial request vs. a follow-up reminder. Stamps
+/// `requested_date` (if unset) for every subcontractor actually emailed.
+/// Subcontractors with no email on file are skipped and reported back.
+#[tauri::command]
+pub fn open_swms_bulk_request_email(
+    sub_ids: Vec<i64>,
+    follow_up: bool,
+) -> Result<BulkSwmsEmailResult, String> {
+    if sub_ids.is_empty() {
+        return Err("No subcontractors selected".to_string());
+    }
+
+    let (url, emailed_ids, skipped) = with_db(|conn| {
+        let mut recipients: Vec<String> = Vec::new();
+        let mut emailed_ids: Vec<i64> = Vec::new();
+        let mut skipped: Vec<String> = Vec::new();
+        let mut job_name = String::new();
+        let mut job_number = String::new();
+
+        for &id in &sub_ids {
+            let (jn, jnum, email, name): (String, String, String, String) = conn.query_row(
+                "SELECT j.name, j.job_number, COALESCE(s.email, ''),
+                        COALESCE(ss.subcontractor_name, s.name, 'Subcontractor')
+                 FROM subcontractor_swms ss
+                 JOIN jobs j ON j.id = ss.job_id
+                 LEFT JOIN suppliers s ON s.id = ss.supplier_id
+                 WHERE ss.id = ?1",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )?;
+            job_name = jn;
+            job_number = jnum;
+            if email.is_empty() {
+                skipped.push(name);
+            } else {
+                recipients.push(email);
+                emailed_ids.push(id);
+            }
+        }
+
+        if recipients.is_empty() {
+            return Ok((String::new(), emailed_ids, skipped));
+        }
+
+        let subject = if follow_up {
+            format!("Follow-up: SWMS required — {} ({})", job_name, job_number)
+        } else {
+            format!("SWMS required — {} ({})", job_name, job_number)
+        };
+        let body = if follow_up {
+            format!(
+                "Hi all,\n\nFollowing up on our SWMS request for the following project — please provide your Safe Work Method Statement (SWMS) before commencing on site if you haven't already:\n\nProject: {} ({})\n\nPlease reply to this email with your current, signed SWMS covering your scope of works.\n\nThanks,",
+                job_name, job_number
+            )
+        } else {
+            format!(
+                "Hi all,\n\nPlease provide your Safe Work Method Statement (SWMS) for your works on the following project before commencing on site:\n\nProject: {} ({})\n\nPlease reply to this email with your current, signed SWMS covering your scope of works.\n\nThanks,",
+                job_name, job_number
+            )
+        };
+
+        let url = format!(
+            "mailto:{}?subject={}&body={}",
+            recipients.join(","),
+            encode_mailto_component(&subject),
+            encode_mailto_component(&body)
+        );
+
+        Ok((url, emailed_ids, skipped))
+    })?;
+
+    if emailed_ids.is_empty() {
+        return Ok(BulkSwmsEmailResult { skipped });
+    }
+
+    std::process::Command::new("open")
+        .args(["-a", "Microsoft Outlook", &url])
+        .spawn()
+        .map_err(|e| format!("Failed to open Outlook: {}", e))?;
+
+    with_db(|conn| {
+        for &id in &emailed_ids {
+            conn.execute(
+                "UPDATE subcontractor_swms SET requested_date = COALESCE(requested_date, date('now')),
+                    updated_at = datetime('now')
+                 WHERE id = ?1",
+                params![id],
+            )?;
+        }
+        Ok(())
+    })?;
+
+    Ok(BulkSwmsEmailResult { skipped })
 }
 
 #[cfg(test)]

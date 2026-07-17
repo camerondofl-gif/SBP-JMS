@@ -75,8 +75,8 @@ Notable ones:
 | `get_setting` / `set_setting` / `list_settings` | `{ key }` / `{ key, value }` | App-wide key/value settings (e.g. `dropbox_current_root`, `dropbox_completed_root`). |
 
 **SWMS exclusions:** `pick_and_store_subcontractor_swms` (interactive file picker),
-`open_path`, and `open_swms_request_email` (open desktop apps) need the user's desktop
-session and are app-only — no tools for them.
+`open_path`, `open_swms_request_email`, and `open_swms_bulk_request_email` (all open
+desktop apps) need the user's desktop session and are app-only — no tools for them.
 
 **PO exclusions:** `send_po_email` opens Outlook via AppleScript and needs the user's
 desktop session — app-only, no tool for it.

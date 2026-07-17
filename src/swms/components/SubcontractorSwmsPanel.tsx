@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSubcontractorSwms } from '../hooks/useSubcontractorSwms';
+import { useSubcontractorSwmsSelection } from '../hooks/useSubcontractorSwmsSelection';
 import { useSuppliers } from '@/suppliers/hooks/useSuppliers';
 import { jobFolderApi } from '../api';
 import { Modal } from '@/shared/components/Modal';
@@ -13,9 +14,13 @@ interface Props {
 
 export function SubcontractorSwmsPanel({ jobId }: Props) {
   const navigate = useNavigate();
-  const { subSwms, loading, error, createSubSwms, deleteSubSwms, requestByEmail, storeFile } =
+  const { subSwms, loading, error, createSubSwms, deleteSubSwms, requestByEmail, bulkRequestByEmail, storeFile } =
     useSubcontractorSwms(jobId);
   const { suppliers } = useSuppliers();
+  const { selected, toggle, toggleAll, clear, allSelected } =
+    useSubcontractorSwmsSelection(subSwms.map(s => s.id));
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [bulkSending, setBulkSending] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -61,6 +66,23 @@ export function SubcontractorSwmsPanel({ jobId }: Props) {
     }
   };
 
+  const handleBulkSend = async (followUp: boolean) => {
+    setBulkSending(true);
+    setActionError(null);
+    setInfoMessage(null);
+    try {
+      const result = await bulkRequestByEmail([...selected], followUp);
+      if (result.skipped.length > 0) {
+        setInfoMessage(`Skipped (no email on file): ${result.skipped.join(', ')}`);
+      }
+      clear();
+    } catch (err) {
+      setActionError(String(err));
+    } finally {
+      setBulkSending(false);
+    }
+  };
+
   return (
     <>
       <div className="page-header" style={{ paddingTop: 0 }}>
@@ -75,6 +97,34 @@ export function SubcontractorSwmsPanel({ jobId }: Props) {
       </div>
       <div className="page-body">
         {(error ?? actionError) && <div className="error-msg">{error ?? actionError}</div>}
+        {infoMessage && (
+          <div
+            style={{
+              padding: '8px 12px', background: '#eff6ff', border: '1px solid #bfdbfe',
+              borderRadius: 6, fontSize: 13, color: '#1e40af', marginBottom: 12,
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+            }}
+          >
+            <span>{infoMessage}</span>
+            <button
+              onClick={() => setInfoMessage(null)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#1e40af', fontSize: 16, lineHeight: 1 }}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {selected.size > 0 && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+            <span style={{ fontSize: 13, color: '#64748b' }}>{selected.size} selected</span>
+            <button className="btn btn-secondary btn-sm" disabled={bulkSending} onClick={() => { void handleBulkSend(false); }}>
+              Request SWMS
+            </button>
+            <button className="btn btn-secondary btn-sm" disabled={bulkSending} onClick={() => { void handleBulkSend(true); }}>
+              Follow up SWMS
+            </button>
+          </div>
+        )}
         <div className="table-container">
           {loading ? (
             <div className="loading">Loading subcontractor SWMS…</div>
@@ -82,6 +132,9 @@ export function SubcontractorSwmsPanel({ jobId }: Props) {
             <table>
               <thead>
                 <tr>
+                  <th style={{ width: 32 }}>
+                    <input type="checkbox" checked={allSelected} onChange={toggleAll} />
+                  </th>
                   <th>Subcontractor</th>
                   <th>Status</th>
                   <th>Requested</th>
@@ -93,7 +146,7 @@ export function SubcontractorSwmsPanel({ jobId }: Props) {
               <tbody>
                 {subSwms.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>
+                    <td colSpan={7}>
                       <div className="empty-state">
                         <p>No subcontractor SWMS tracked yet. Add a subcontractor to request one.</p>
                       </div>
@@ -102,6 +155,13 @@ export function SubcontractorSwmsPanel({ jobId }: Props) {
                 ) : (
                   subSwms.map((sub) => (
                     <tr key={sub.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selected.has(sub.id)}
+                          onChange={() => toggle(sub.id)}
+                        />
+                      </td>
                       <td style={{ fontWeight: 600, color: '#0f172a' }}>{displayName(sub)}</td>
                       <td><StatusBadge status={sub.status} /></td>
                       <td style={{ color: '#64748b' }}>{sub.requestedDate ?? '—'}</td>

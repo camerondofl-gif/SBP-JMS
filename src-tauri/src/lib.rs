@@ -125,6 +125,7 @@ pub fn run() {
             commands::swms::pick_and_store_subcontractor_swms,
             commands::swms::open_path,
             commands::swms::open_swms_request_email,
+            commands::swms::open_swms_bulk_request_email,
             commands::documents::list_documents,
             commands::documents::get_document,
             commands::documents::create_document,
