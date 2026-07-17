@@ -343,7 +343,7 @@ pub fn send_po_email(po_id: i64, app: tauri::AppHandle) -> Result<(), String> {
         subject = escape_applescript_string(&subject),
         body = escape_applescript_string(&body),
         email = escape_applescript_string(&data.contact_email),
-        path = pdf_path,
+        path = escape_applescript_string(&pdf_path),
     );
 
     let output = std::process::Command::new("osascript")
@@ -351,11 +351,13 @@ pub fn send_po_email(po_id: i64, app: tauri::AppHandle) -> Result<(), String> {
         .output()
         .map_err(|e| format!("Failed to launch Outlook automation: {}", e))?;
     if !output.status.success() {
+        std::fs::remove_file(&pdf_path).ok();
         return Err(format!(
             "Outlook automation failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
+    std::fs::remove_file(&pdf_path).ok();
     Ok(())
 }
 
@@ -402,11 +404,19 @@ fn convert_docx_in_dir_opt(
                     .spawn()
                     .ok();
             }
-            Err(format!(
-                "PDF conversion failed ({}). Opened {} — use File → Save as PDF.",
-                reason,
-                docx_path.to_string_lossy()
-            ))
+            Err(if open_result {
+                format!(
+                    "PDF conversion failed ({}). Opened {} — use File → Save as PDF.",
+                    reason,
+                    docx_path.to_string_lossy()
+                )
+            } else {
+                format!(
+                    "PDF conversion failed ({}). The .docx was saved to {} but not opened.",
+                    reason,
+                    docx_path.to_string_lossy()
+                )
+            })
         }
     }
 }
