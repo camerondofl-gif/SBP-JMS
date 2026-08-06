@@ -117,6 +117,18 @@ tbody tr.clickable { cursor: pointer; }
 /* Select filter */
 .filter-select { padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 14px; background: white; cursor: pointer; }
 
+/* PO filter row */
+.page-header-actions { display: flex; align-items: center; gap: 8px; }
+.filter-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: white; font-size: 11px; font-weight: 600; }
+.filter-row { flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.filter-group { display: flex; flex-direction: column; gap: 6px; }
+.filter-group-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.02em; }
+.filter-checkbox-group { display: flex; flex-wrap: wrap; gap: 8px 14px; max-width: 320px; }
+.filter-checkbox-group-scroll { max-height: 96px; overflow-y: auto; flex-wrap: nowrap; flex-direction: column; }
+.filter-checkbox { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-primary); cursor: pointer; }
+.filter-date-range { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+.filter-inline-error { font-size: 12px; color: #b91c1c; max-width: 240px; }
+
 /* Action column */
 .row-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.1s; }
 tr:hover .row-actions { opacity: 1; }
