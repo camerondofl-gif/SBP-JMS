@@ -17,6 +17,8 @@ export const purchaseOrdersApi = {
 export const lineItemsApi = {
   listByPO: (purchaseOrderId: number): Promise<LineItem[]> =>
     invoke("list_line_items", { purchaseOrderId }),
+  listByJob: (jobId: number): Promise<LineItem[]> =>
+    invoke("list_line_items_by_job", { jobId }),
   create: (lineItem: NewLineItem): Promise<LineItem> => invoke("create_line_item", { lineItem }),
   update: (id: number, lineItem: NewLineItem): Promise<LineItem> =>
     invoke("update_line_item", { id, lineItem }),
