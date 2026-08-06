@@ -11,7 +11,7 @@ interface Props {
 const statusOptions: { value: POStatus; label: string }[] = [
   { value: 'draft', label: 'Draft' },
   { value: 'issued', label: 'Issued' },
-  { value: 'partially_received', label: 'Partially Received' },
+  { value: 'partially_received', label: 'Part Received' },
   { value: 'received', label: 'Received' },
   { value: 'cancelled', label: 'Cancelled' },
 ];
