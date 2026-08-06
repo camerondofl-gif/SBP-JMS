@@ -207,6 +207,23 @@ pub fn list_line_items(purchase_order_id: i64) -> Result<Vec<LineItem>, String> 
 }
 
 #[tauri::command]
+pub fn list_line_items_by_job(job_id: i64) -> Result<Vec<LineItem>, String> {
+    with_db(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT li.id, li.purchase_order_id, li.description, li.quantity, li.unit_price,
+                    li.unit, li.cost_code_id, li.received_quantity
+             FROM line_items li
+             JOIN purchase_orders po ON po.id = li.purchase_order_id
+             WHERE po.job_id = ?1",
+        )?;
+        let items = stmt
+            .query_map(params![job_id], row_to_line_item)?
+            .collect::<rusqlite::Result<Vec<LineItem>>>()?;
+        Ok(items)
+    })
+}
+
+#[tauri::command]
 pub fn create_line_item(line_item: NewLineItem) -> Result<LineItem, String> {
     with_db(|conn| {
         let received_qty = line_item.received_quantity.unwrap_or(0.0);
