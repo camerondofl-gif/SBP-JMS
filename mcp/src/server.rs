@@ -285,6 +285,14 @@ impl SbpServer {
         ))
     }
 
+    #[tool(description = "List all line items across every purchase order on a job.")]
+    async fn list_line_items_by_job(
+        &self,
+        Parameters(a): Parameters<JobIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        run(commands::purchase_orders::list_line_items_by_job(a.job_id))
+    }
+
     #[tool(description = "Create a line item on a purchase order.")]
     async fn create_line_item(
         &self,
