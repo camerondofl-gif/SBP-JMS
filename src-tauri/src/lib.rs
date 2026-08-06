@@ -70,6 +70,7 @@ pub fn run() {
             commands::purchase_orders::update_purchase_order,
             commands::purchase_orders::delete_purchase_order,
             commands::purchase_orders::list_line_items,
+            commands::purchase_orders::list_line_items_by_job,
             commands::purchase_orders::create_line_item,
             commands::purchase_orders::update_line_item,
             commands::purchase_orders::delete_line_item,
